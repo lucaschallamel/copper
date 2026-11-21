@@ -21,6 +21,19 @@ run() {  # the script under the first Python 3.8+ found; 127 when there is none
   fi
   return 127
 }
+run_isolated() {  # the guards: a fixed interpreter before PATH, isolated (TD-208)
+  for py in /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3 python3 python; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" -I -c "$ok" 2>/dev/null; then
+      "$py" -I "$script"
+      return
+    fi
+  done
+  if command -v py >/dev/null 2>&1 && py -3 -I -c "$ok" 2>/dev/null; then
+    py -3 -I "$script"
+    return
+  fi
+  return 127
+}
 if [ "$1" = push-guard ]; then
   script="$here/../tools/push_guard.py"
   input= nl='
@@ -32,7 +45,7 @@ if [ "$1" = push-guard ]; then
   case "$cmd" in *push* | *send-pack*) ;; *) exit 0 ;; esac
   rc=1  # a missing guard file is "could not run", never Python's exit 2 (S7 W3)
   if [ -f "$script" ]; then
-    printf '%s' "$input" | run
+    printf '%s' "$input" | run_isolated  # run-7 #1: as the self guard
     rc=$?
   fi
   case "$rc" in 0 | 2) exit "$rc" ;; esac
@@ -45,6 +58,50 @@ if [ "$1" = push-guard ]; then
       ;;
   esac
   exit 0
+fi
+if [ "$1" = self-guard ]; then
+  script="$here/../tools/self_guard.py"
+  input= nl='
+'
+  while IFS= read -r line || [ -n "$line" ]; do input="$input$line$nl"; done
+  # tool_input only: transcript_path always holds .claude (S4 re-review #1);
+  # never the content an Edit or Write carries, so ordinary edits pass without Python
+  given=${input#*'"tool_input":'}
+  given=${given%%'"tool_use_id":'*}
+  case "$given" in  # the path of a file tool, the command of a shell tool (S5 #2)
+    *'"file_path":'* | *'"notebook_path":'*)
+      text=${given#*'_path":'}
+      text=${text%%'","'*}
+      text=${text%%'", "'*}  # compact JSON as Claude Code sends it, or spaced
+      ;;
+    *)
+      text=${given#*'"command":'}
+      text=${text%%'"description":'*}
+      ;;
+  esac
+  # any case (macOS opens .GIT as .git), and globs the shell expands (run-6 #6, #7)
+  case "$text" in
+    *[pP][lL][uU][gG][iI][nN]* | *[sS][eE][tT][tT][iI][nN][gG][sS]* | \
+      *[hH][oO][oO][kK]* | *[hH][uU][sS][kK][yY]* | *[cC][oO][nN][fF][iI][gG]* | \
+      *[pP][rR][eE]-[pP][uU][sS][hH]* | *[gG][uU][aA][rR][dD]_[iI][nN][sS][tT]* | \
+      *.[gG][iI][tT]* | *.[cC][lL][aA][uU][dD][eE]* | \
+      *'*'* | *'?'* | *'['* | *'{'* | \
+      *[gG][iI][tT]*[cC][lL][eE][aA][nN]*) ;;
+    *) exit 0 ;;
+  esac
+  rc=1  # a missing guard file is "could not run", never Python's exit 2
+  if [ -f "$script" ]; then
+    # a fixed interpreter before PATH, isolated from PYTHON* and user site packages:
+    # a planted python3 earlier on PATH must not answer for the guard (run-6 #1)
+    printf '%s' "$input" | run_isolated
+    rc=$?
+  fi
+  case "$rc" in 0 | 2) exit "$rc" ;; esac
+  msg="cu self guard: refused: the guard could not run (no Python 3.8+, or it failed)"
+  msg="$msg and this call names the cu plugin, a settings file or the pre-push guard"
+  msg="$msg (the call: $text). The agent never switches off its own guards; run it"
+  printf '%s\n' "$msg yourself, in your own terminal." >&2  # AC3, verbatim (S7)
+  exit 2
 fi
 run "$@"
 rc=$?

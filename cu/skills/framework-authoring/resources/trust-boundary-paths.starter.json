@@ -1,0 +1,15 @@
+{
+  "version": "1.0.0",
+  "description": "Starter trust-boundary list for the /cu-pipe S5 security review (TD-210). Copy it to <documentation root>/roadmap/pipeline-audit-trail/trust-boundary-paths.json, then edit the globs for this repository: add the paths where a change crosses a trust boundary (authentication, secrets handling, permissions, code that runs inside a host, release and signing). S5 reads the copy on the default branch, so commit it there. A story whose diff touches a listed path is security-sensitive, or its S5 evidence states why it is not.",
+  "paths": [
+    ".github/workflows/**",
+    ".gitlab-ci.yml",
+    ".husky/**",
+    "hooks/**",
+    "**/hooks/**",
+    ".pre-commit-config.yaml",
+    ".gitleaksignore",
+    ".gitleaks.toml",
+    "**/pipeline-audit-trail/trust-boundary-paths.json"
+  ]
+}

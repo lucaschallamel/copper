@@ -1,0 +1,254 @@
+"""The shell words behind the cu self guard (TD-208): how a command splits, which
+commands only read, what a `claude plugin` command does, and which path a word names.
+Pure functions, no state; split by job from `self_guard_rules.py` at S5. Standard
+library only.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+from fnmatch import fnmatch
+from pathlib import Path
+
+PLUGIN_WORDS = {"plugin", "plugins"}
+PLUGIN_OFF = {"disable", "uninstall", "remove", "rm"}
+CU_KEY = re.compile(r"^cu(@.+)?$")
+EVERY = re.compile(r"--all|-[A-Za-z]*a[A-Za-z]*")  # `disable -a`: every plugin
+UNKNOWN = re.compile(r"[$`{}*?\[]")  # the shell fills these in after the guard looks
+GLOB = re.compile(r"[*?\[]")
+BRACES = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")  # `{a,b}`, `{1..3}`; never `{}`
+SCOPE = {"-s", "--scope"}  # `plugin disable -s user <name>`: a value, not the name
+GIT_RUNS = ("-O", "--open-files-in-pager")  # `git grep -O<cmd>` runs <cmd> (S4 re #2)
+REDIRECT = re.compile(r"[<>&]*>[<>&|]*")
+MESSAGE = re.compile(r"-[A-Za-z]*m|--message")  # `-m`, `-am`: the next word is text
+MESSAGED = {"commit", "tag", "merge", "stash", "notes"}  # git verbs whose -m is text
+LAUNCHERS = {"env", "timeout", "nice", "nohup", "sudo", "exec", "command", "time"}
+LAUNCHERS |= {"uvx", "npx", "pipx", "poetry", "uv", "run", "xargs"}  # `uv run python`
+ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*=")
+READERS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "jq", "wc"}
+READERS |= {"diff", "ls", "stat", "cd", "pushd"}
+MOVES = {"cd", "pushd"}  # `walk` follows them: later words resolve from there
+# an inline program may assemble a path from parts (S5 #3): judged on its whole text
+INTERPRETERS = {"python", "python3", "node", "perl", "ruby", "php", "deno", "bun"}
+INTERPRETERS |= {"pwsh", "powershell", "osascript", "lua", "Rscript"}
+GIT_READS = {"diff", "log", "show", "status", "blame", "add", "commit", "ls-files"}
+GIT_READS |= {"grep"}  # none writes the file it names (add and commit write .git)
+
+
+SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
+
+
+def lex(command: str) -> list[tuple[list[str], bool]]:
+    """Words per command, split at ; & | ( ) and newlines (coarse, by design), each
+    with whether a `cd` in it may not last: inside parentheses, or before `|`, `&`
+    or `||` (S7 delta #5: a `cd x && ...` lasts, a pipe later in the line does not
+    change that). A git commit message is dropped as text, but the substitutions in
+    it (`$(...)`, backticks) still run, so they are judged as commands (S7 #4)."""
+    lexer = shlex.shlex(
+        command.replace("\n", " ; "), posix=True, punctuation_chars=True
+    )
+    lexer.whitespace_split = True
+    found, words, depth, start = [], [], 0, 0
+    for token in lexer:
+        if not re.fullmatch(r"[;&|()]+", token):
+            words.append(token)
+            continue
+        found.append((words, token in ("|", "&", "||", "|&") or start > 0))
+        depth += token.count("(") - token.count(")")
+        words, start = [], max(depth, 0)
+    found.append((words, start > 0))
+    out = []
+    for seg, transient in found:
+        kept, inner = _drop_message(seg)
+        out += [(kept, transient)] if kept else []
+        out += [(w, False) for text in inner for w, _ in lex(text) if w]
+    return out
+
+
+def _drop_message(seg: list[str]) -> tuple[list[str], list[str]]:
+    git = [w for w in seg if not w.startswith("-")][:3]  # run-6 #12: git only
+    if not (git and Path(git[0]).name == "git" and MESSAGED & set(git)):
+        return seg, []
+    drop = {i + 1 for i, w in enumerate(seg) if MESSAGE.fullmatch(w)}
+    texts = [seg[i] for i in drop if i < len(seg)]
+    texts += [w for w in seg if w.startswith("--message=")]
+    kept = [w for i, w in enumerate(seg) if i not in drop and w not in texts]
+    inner = [m[0] or m[1] for t in texts for m in SUBSTITUTION.findall(t)]
+    return kept, [t for t in inner if not re.match(r"\s*cat\s*<<", t)]  # a heredoc
+
+
+def split_segments(command: str) -> list[list[str]]:
+    return [words for words, _ in lex(command)]
+
+
+def _command(words: list[str]) -> list[str]:
+    return [w for w in words if not ASSIGNMENT.match(w)]
+
+
+def launched(words: list[str]) -> list[str]:
+    """The command a segment runs, past assignments and launchers with their options
+    and values (`A=1 nice -n 10 git ...`, `timeout 5 python3 ...`: run-7 #5, #12)."""
+    rest = _command(words)
+    while rest and (
+        Path(rest[0]).name in LAUNCHERS
+        or rest[0].startswith("-")
+        or re.fullmatch(r"\d+(\.\d+)?[smhd]?", rest[0])
+    ):
+        rest = rest[1:]
+    return rest
+
+
+def reads_only(words: list[str]) -> bool:
+    if any(REDIRECT.fullmatch(w) for w in words) or "tee" in words:
+        return False
+    if any(w.startswith(("--output", "--pre")) for w in words):  # S4 #1: they write
+        return False
+    rest = _command(words)
+    head = Path(rest[0]).name if rest else ""
+    if head == "git":
+        if any(w.startswith(GIT_RUNS) for w in rest):
+            return False
+        verbs = [w for w in rest[1:] if not w.startswith("-")]
+        return bool(verbs) and verbs[0] in GIT_READS
+    return head in READERS
+
+
+def plugin_off(words: list[str], markets: set[str]) -> bool:
+    """A `plugin` command that may disable or re-point cu, whatever runs it
+    (`claude`, `$(which claude)`, a versioned binary, `node cli.js`: run-6 #10)."""
+    rest = _command(words)
+    at = [i for i, w in enumerate(rest) if w in PLUGIN_WORDS]
+    claude = any(Path(w).name in ("claude", "claude-code") for w in rest)
+    if not at:
+        return claude and "xargs" in words  # S7 #8: xargs supplies the whole verb
+    named = any(Path(w).name in ("claude", "claude-code") for w in rest[: at[0]])
+    hidden = at[0] == 0 or any(UNKNOWN.search(w) for w in rest[: at[0]])
+    tail = rest[at[0] + 1 :]
+    if (named or hidden) and any(UNKNOWN.search(w) for w in tail):
+        return True  # a verb or name the shell fills in later may be a disable (S4 #8)
+    verb = next((w for w in tail if not w.startswith("-")), "")
+    if not verb and "xargs" in words:
+        return (
+            True  # the verb comes from stdin: `echo disable cu | xargs claude plugin`
+        )
+    if verb == "marketplace":
+        sub = [w for w in tail[1:] if not w.startswith("-")]
+        if sub[:1] == ["add"]:
+            return True  # a marketplace added may replace cu's source (run-5)
+        return sub[:1] in (["remove"], ["rm"], ["update"]) and any(
+            w in markets for w in sub
+        )
+    if verb in ("install", "update", "i"):  # run-6 #14: cu re-sourced or updated
+        return any(CU_KEY.match(w) for w in tail)
+    if verb not in PLUGIN_OFF:
+        return False
+    after = tail[tail.index(verb) + 1 :]
+    values = {i + 1 for i, w in enumerate(after) if w in SCOPE}
+    names = [
+        w for i, w in enumerate(after) if i not in values and not w.startswith("-")
+    ]
+    if not names or "xargs" in words:
+        return True  # the name comes from stdin or elsewhere (S4 re #3)
+    return any(CU_KEY.match(w) or EVERY.fullmatch(w) for w in after)
+
+
+def _forms(paths: set[Path], cwd: str) -> set[str]:
+    """How a command may name each path: absolute, relative, and every tail of two
+    parts or more (`hooks/pre-push`); never a bare one-part tail (S4 re #10)."""
+    forms = set()
+    for path in paths:
+        parts = path.parts
+        tails = {"/".join(parts[i:]) for i in range(1, len(parts) - 1)}
+        forms |= {str(path), os.path.relpath(path, cwd)} | tails
+    return forms
+
+
+def names_path(word: str, paths: set[Path], cwd: str, deep: bool = True) -> bool:
+    """`deep`: the path itself, or text holding it (`sed -i x .git/hooks/pre-push`);
+    otherwise only the path itself (a folder: `rm -rf .husky`, not `.husky/x`)."""
+    forms, bare = _forms(paths, cwd), os.path.expanduser(word.rstrip("/"))  # run-6 #13
+    if bare in forms or (deep and any(f in word for f in forms if "/" in f)):
+        return True
+    pattern = BRACES.sub("*", bare)  # braces as a glob (S4 re #9); `{}` is text
+    if GLOB.search(pattern) and re.sub(r"[*?/\[\]]", "", pattern):  # never bare `*`
+        return any(fnmatch(f, pattern) for f in forms)
+    try:
+        return same(Path(cwd, os.path.expanduser(bare)).resolve(), paths)
+    except (OSError, ValueError):
+        return False
+
+
+def same(path: Path, paths: set[Path]) -> bool:
+    """`path` is one of `paths`; case-insensitively where the file system may be
+    (macOS, Windows: run-5 lead 8)."""
+    if path in paths:
+        return True
+    if os.name == "nt" or os.uname().sysname == "Darwin":
+        return str(path).casefold() in {str(p).casefold() for p in paths}
+    return False
+
+
+COPIERS = {"cp", "mv", "rsync", "ln", "install", "ditto", "rclone"}
+
+
+def copies_over(words: list[str], homes: set[Path], cwd: str) -> bool:
+    """A copy or move of a `.claude` folder (also through a glob or braces) onto a
+    settings home or the folder that holds one (S7 delta #6: `cp -r x/.claude ~`;
+    `cp -r templates/.claude out/` passes)."""
+    rest = launched(words)
+    if not rest or Path(rest[0]).name not in COPIERS:
+        return False
+    args = [w for w in rest[1:] if not w.startswith("-")]
+    target = next((rest[i + 1] for i, w in enumerate(rest[:-1]) if w == "-t"), None)
+    sources, dest = (args, target) if target else (args[:-1], args[-1] if args else "")
+
+    def named(w: str) -> bool:
+        base = BRACES.sub("*", os.path.basename(w.rstrip("/")))
+        return (
+            fnmatch(".claude", base.casefold())
+            if GLOB.search(base)
+            else base.casefold() == ".claude"
+        )
+
+    if not any(named(w) for w in sources):
+        return False
+    place = Path(cwd, os.path.expanduser(dest)).resolve()
+    return place in homes or place in {h.parent for h in homes}
+
+
+def inline_program(words: list[str]) -> str:
+    """The text of a segment that runs an interpreter, or "" when it does not."""
+    rest = launched(words)  # `env python3 -c ...`, `uv run python ...` (run-6 #11)
+    head = Path(rest[0]).name if rest else ""
+    named = re.sub(r"\d+(\.\d+)*$", "", head) in INTERPRETERS  # python3.12
+    return " ".join(rest).lower() if named else ""
+
+
+def assigned(segments: list[list[str]]) -> str:
+    """Every value the command assigns to a shell variable (`h=.git/hooks`)."""
+    return " ".join(
+        w.partition("=")[2] for s in segments for w in s if ASSIGNMENT.match(w)
+    )
+
+
+def walk(segments: list[list[str]], cwd: str, transient: list[bool] | None = None):
+    """Each command with the folder it runs in: a `cd` or `pushd` earlier in the
+    same command moves it (S4 re2 #1); a folder the guard cannot know is None: a
+    name the shell fills in, `cd -`, `popd`, a folder that does not exist, or a `cd`
+    that may not last (`transient`, from `lex`: run-6 #15, S7 delta #5)."""
+    here: str | None = cwd
+    for i, words in enumerate(segments):
+        yield words, here
+        rest = _command(words)
+        head = rest[0] if rest else ""
+        if head in MOVES:
+            args = [w for w in rest[1:] if not w.startswith("-")]
+            target = args[0] if args else "~"
+            known = here is not None and not UNKNOWN.search(target) and target != "-"
+            moved = Path(here or ".", os.path.expanduser(target)).resolve()
+            lasts = not (transient and i < len(transient) and transient[i])
+            here = str(moved) if known and moved.is_dir() and lasts else None
+        elif head == "popd":
+            here = None

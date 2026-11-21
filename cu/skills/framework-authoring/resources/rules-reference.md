@@ -1,7 +1,7 @@
 ---
 title: 'Rules Reference , Framework Map and Cross-References'
-version: '1.0.1'
-last_updated: '2026-10-18'
+version: '1.0.2'
+last_updated: '2026-11-16'
 maintained_by: 'Lucas Challamel'
 ---
 
@@ -16,8 +16,8 @@ On-demand reference for authors of framework files, moved out of the always-on r
 <harness-root>/                      # Harness root: .opencode/ (OpenCode), .claude/ (Claude Code), or your host's equivalent
 ├── instructions.md                  # Parent framework instructions (always-on)
 ├── agents/                           # 2 core agents (more via installed kits)
-├── skills/                           # 17 core skills (more via installed kits)
-├── commands/                         # 19 core commands (more via installed kits)
+├── skills/                           # 19 core skills (more via installed kits)
+├── commands/                         # 21 core commands (more via installed kits)
 ├── tools/                           # Custom tools (host tool extensions)
 │   ├── pipeline_validator.py        # Pipeline evidence verification engine (OpenCode wraps it)
 │   └── format_transcript.py         # Standalone transcript formatting CLI

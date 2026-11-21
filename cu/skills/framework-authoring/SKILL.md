@@ -1,8 +1,8 @@
 ---
 name: framework-authoring
 description: Framework-internal authoring skill providing templates and guidance for creating rules, definition-of-done documents, meeting minutes, and other framework-native artefacts. Use when creating, reviewing, or maintaining framework governance documents.
-version: 1.11.0
-last_updated: '2026-11-13'
+version: 1.11.1
+last_updated: '2026-11-16'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: framework maintainers | Secondary: any agent creating framework governance documents'
 ---
@@ -35,6 +35,8 @@ governance documents should be structured and maintained.
   kit, and the pointer to the asset quality standard that governs whether it is any good
 - Fresh-context review (`resources/fresh-context-review.md`) , who reviews at `/cu:pipe` S4, S5 and
   S7, the paths-only prompt template, the Inputs section and the not-independent fallback (US-395)
+- Starter trust-boundary list (`resources/trust-boundary-paths.starter.json`) , the generic list a
+  project copies to its pipeline audit-trail folder so `/cu:pipe` S5 can check its paths (TD-210)
 - Authoring methods: frontmatter conventions, section structure, governance standards
 
 **What this skill does NOT provide**:

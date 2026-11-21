@@ -45,6 +45,12 @@ Based on the work item's domain, conduct a comprehensive review:
 - Security requirements and compliance
 - Performance targets and optimisation strategies
 
+### Scope Challenge
+
+Challenge the scope with the `cu:grilling` skill: walk the story's design tree one question at a time,
+ask only the genuine grey areas, and write each decision to the story's `## Decisions` section. Its
+summary table feeds the Challenge Log below.
+
 ### Delivery Planning
 
 - Resource and skill requirements

@@ -9,8 +9,8 @@
       "version": "^4.0.0"
     }
   ],
-  "description": "Backlog authoring, an agile-coaching persona, and dev-journal capture in one kit.",
+  "description": "An agile-coaching persona on top of core's backlog and dev-journal assets.",
   "license": "MIT",
   "name": "cu-delivery-pipeline",
-  "version": "0.1.1"
+  "version": "0.2.0"
 }

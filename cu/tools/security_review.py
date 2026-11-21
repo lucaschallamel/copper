@@ -19,8 +19,9 @@ agrees with the summary. A record that is not security-sensitive states
 `no trust boundary touched: <reason>`, or `trust boundary touched, not
 security-sensitive: <reason>` when its diff touches a path in the project's list,
 read from the default branch so a story cannot edit the list that judges it (D5,
-D6, D12). Anything that cannot be checked is an error naming the cause (TD-201);
-an absent list, or an absent full findings file, is a warning.
+D6, D12). Anything that cannot be checked is an error naming the cause (TD-201).
+With no list on the default branch S5 fails for every record, and the error names
+the starter list to copy (TD-210); an absent full findings file is a warning.
 """
 
 from __future__ import annotations
@@ -51,7 +52,8 @@ OPEN_UNITS = {"planned", "in_progress"}
 COVERING_UNITS = {"covered", "candidate"}
 SUMMARY_KEYS = {"fingerprint", "verdict", "severity", "title", "disposition"}
 MUST_FIX = {"critical", "high"}
-NO_LIST = f"{PATH_LIST} not on the default branch: the path check did not run"
+SEVERITIES = ("critical", "high", "medium", "low", "informational")  # the skill's enum
+STARTER = "framework-authoring/resources/trust-boundary-paths.starter.json"
 _SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 _COMMIT = re.compile(r"[0-9a-f]{40}")
 _FILED = re.compile(r"filed:[A-Z]{2,4}-\d+")
@@ -72,6 +74,9 @@ class Git:
             ["git", "-C", str(self.root), *args],
             capture_output=True,
             text=True,
+            # A non-UTF-8 path stays a checkable string; it may carry lone surrogates,
+            # which pipeline_validator's json.dumps (ensure_ascii) escapes safely.
+            errors="surrogateescape",
             check=False,
         )
 
@@ -90,15 +95,19 @@ class Git:
         return self.branch or "HEAD"
 
     def changed(self) -> list[str]:
-        """Paths the story changed; renames list both sides (`--no-renames`)."""
+        """Paths the story changed; renames list both sides (`--no-renames`).
+
+        `-z` keeps each name as git stores it: without it git quotes a name with a
+        non-ASCII byte, a double quote or a backslash, and no glob matches (TD-210).
+        """
         span = f"{self.base()}...{self.tip()}"
-        proc = self.run("diff", "--name-only", "--no-renames", span)
+        proc = self.run("diff", "--name-only", "-z", "--no-renames", span)
         if proc.returncode != 0:
             raise RuntimeError(
                 f"git diff {span} failed: cannot list the story's changed paths"
                 " (is the branch present locally?)"
             )
-        paths = [p for p in proc.stdout.splitlines() if p]
+        paths = [p for p in proc.stdout.split("\0") if p]
         if not paths:
             raise RuntimeError(f"git diff {span} is empty: the branch has no change")
         return paths
@@ -138,15 +147,28 @@ def problems(
     globs, problem = _globs(git, f"{pipeline_dir}/{PATH_LIST}")
     if problem:
         return [problem], []
+    if globs is None:  # TD-210: no list, no path check, so no pass for any record
+        return [_no_list(skill_dir, git, f"{pipeline_dir}/{PATH_LIST}")], []
     if surface.get("security_sensitive") is True:
         audit = Audit(
             root, f"{pipeline_dir}/artifacts", skill_dir, story_id, git, globs
         )
-        errors, warnings = _audit_problems(audit, lines)
-        if globs is None:  # D12: an absent list never passes silently
-            warnings.append(NO_LIST)
-        return errors, warnings
+        return _audit_problems(audit, lines)
     return _boundary_problems(globs, lines, git)
+
+
+def _no_list(skill_dir: Path, git: Git, rel: str) -> str:
+    """The absent-list error, naming the starter where it is installed (TD-210)."""
+    starter = skill_dir.parent / STARTER
+    where = (
+        str(starter) if starter.is_file() else f"skills/{STARTER} in the COPPER install"
+    )
+    return (
+        f"{rel} is not on the default branch ({git.base()}): S5 cannot check the"
+        f" story's paths. Copy the starter list {where} to {rel}, edit its globs for"
+        " this repository, and commit it to the default branch; the other S5"
+        " checks run once the list exists"
+    )
 
 
 def _value(lines: list[str], prefix: str) -> str | None:
@@ -188,7 +210,7 @@ class Audit:
     skill_dir: Path
     story_id: str
     git: Git
-    globs: list[str] | None
+    globs: list[str]
 
 
 def _audit_problems(audit: Audit, lines: list[str]) -> Problems:
@@ -289,7 +311,7 @@ def _scope_problem(units: list, audit: Audit) -> str | None:
         return str(error)
     if not reviewed & set(diff):
         return "the ledger reviews none of the story's changed paths"
-    globs = audit.globs or []
+    globs = audit.globs
     missing = [
         p
         for p in diff
@@ -318,6 +340,9 @@ def _entry_problem(entry: object) -> str | None:
     fp, verdict, severity = entry["fingerprint"], entry["verdict"], entry["severity"]
     disposition = str(entry["disposition"])
     if verdict == "confirmed":
+        if severity not in SEVERITIES:  # "High" would slip past MUST_FIX (TD-210)
+            words = ", ".join(SEVERITIES)
+            return f"{fp}: a confirmed finding's severity is one of {words}"
         if severity in MUST_FIX and disposition != "fixed":
             return (
                 f"{fp}: a confirmed {severity} finding must be fixed before the merge"
@@ -382,9 +407,7 @@ def _severity(record: dict) -> str | None:
 # --- not security-sensitive: the boundary claim ---------------------------
 
 
-def _boundary_problems(globs: list[str] | None, lines: list[str], git: Git) -> Problems:
-    if globs is None:
-        return _claim(lines, NO_BOUNDARY, []), [NO_LIST]
+def _boundary_problems(globs: list[str], lines: list[str], git: Git) -> Problems:
     try:
         touched = [
             p for p in git.changed() if any(fnmatch.fnmatch(p, g) for g in globs)

@@ -1,141 +1,187 @@
 ---
-description: Bump the COPPER framework version consistently across all files, then
-  commit, tag, and push
+description: 'Release COPPER: bump the version tracks, land the release by PR, tag
+  the merge commit, then publish the plugins'
 ---
 
 # /cu:version-bump
 
-Bump the framework version for: **$ARGUMENTS** (one of `major` | `minor` | `patch` | `X.Y.Z`).
+Release the framework at: **$ARGUMENTS** (one of `major` | `minor` | `patch` | `X.Y.Z`).
 
-This command makes a version bump **consistent and repeatable**. The single source of truth is
-`pyproject.toml` `[project] version`; `deploy/__init__.py` derives `__version__` from it. A backing
-script rewrites the mechanical files; you (the agent) write the CHANGELOG and AGENTS.md prose; then
-a gated flow commits, tags, and pushes.
+A release is one checked procedure: the version tracks agree, the release lands by pull request, the
+merge commit is tagged, and the plugins are published only after a check of what publishing would
+change. The version lives in four spots (the tracks): `pyproject.toml` (which
+`uv run python -m deploy --version` reads), the README badge, the README footer and
+`kits/core/VERSION` (the core plugin's version, which every kit plugin pins). A backing script
+rewrites them; you (the agent) write the CHANGELOG prose; every outward step stops for the user's
+approval.
 
-> **Git-safety**: this command performs commit, tag, and push. Each is behind an explicit
-> stop-and-confirm gate. Never proceed past a gate without the user's go-ahead.
+> **Git safety**: never push to `main`, never force-push, never bypass a hook. Each outward step
+> stops for an explicit go-ahead: one approval covers the release commit, the release-branch push
+> and the PR (Phase 4); the merge, the tag push and the plugin push each need their own. Merging
+> needs the user's explicit approval.
 
 ---
 
 ## Inputs
 
-- `$ARGUMENTS` = the bump kind: `major`, `minor`, `patch`, or an explicit semver like `4.0.0`.
-- If `$ARGUMENTS` is empty, ask the user which bump kind and stop.
-
----
+- `$ARGUMENTS`: `major`, `minor`, `patch`, or an explicit `X.Y.Z`. Empty: ask which, and stop.
 
 ## Phase 0: Pre-flight
 
-1. **Branch check**: run `git rev-parse --abbrev-ref HEAD`. Releases are cut from `main` (or a
-   release branch). If on an unexpected branch, surface it and ask before continuing.
-2. **Clean tree check**: run `git status --short`. If there are unrelated uncommitted changes,
-   surface them and ask whether to proceed (the bump should be its own commit).
-3. **Read current version**: `uv run python -m deploy --version` (or read `pyproject.toml`). Record
-   it.
-4. **Determine the release date** (today, `YYYY-MM-DD`) for the changelog and README footer.
+1. **Clean tree on an updated `main`**: `git status --short` is empty; `git checkout main` and
+   `git pull --ff-only`. Unrelated changes: surface them and stop.
+2. **Tracks**: `uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/bump-version.py --check`.
+   Exit 0: they agree. Exit 1: they differ, and the script refuses `major`, `minor` and `patch`; ask
+   the user for an explicit `X.Y.Z` greater than every value shown.
+3. **Published `cu`**: `uv run python -m deploy.plugin check --remote` (it clones the three
+   marketplaces into a temporary folder with the user's existing git credentials, Decision Q8; never
+   ask for a token). Each row reads plugin, marketplace, built version, published version, verdict;
+   read the published version (the fourth column) on the `cu` row: the new version must be above it
+   as well as above every track (a marketplace can be ahead of the tracks, the 4.1.0 trap). If the
+   requested bump does not get there, ask the user for an explicit `X.Y.Z` that does. Exit 2: not
+   checked; stop and report why. Other rows are dealt with in Phase 3.
+4. **Release date**: today, `YYYY-MM-DD`.
+5. **Release branch**: `git checkout -b release/vX.Y.Z`.
 
-## Phase 1: Mechanical file bump (script)
-
-Run the backing script with the chosen bump and date:
+## Phase 1: Mechanical bump (script)
 
 ```bash
 uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/bump-version.py BUMP --date YYYY-MM-DD --dry-run
 ```
 
-- **Always run `--dry-run` first** and show the user the planned edits (old -> new across
-  pyproject.toml, README badge/zip/footer, AGENTS.md frontmatter).
-- Then run **without** `--dry-run` to apply:
+Show the planned edits (each track's old and new value, and the README zip examples). Then run it
+without `--dry-run`. The script writes nothing and exits 2 when a track spot is missing or appears
+more than once, the new version is not above every track, or the date is not `YYYY-MM-DD`: fix the
+cause, never edit around it. Then `uv lock --offline`: `uv.lock` records the project's own version,
+and the next `uv run` would rewrite it outside the release commit; only its `copper-harness` version
+line changes (anything else: stop and report). If the offline lock fails (metadata not in the
+cache), run `uv lock` only with the user's approval, then apply the same diff check.
 
-```bash
-uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/bump-version.py BUMP --date YYYY-MM-DD
-```
+## Phase 2: CHANGELOG prose (agent judgement)
 
-The script rewrites: `pyproject.toml` version, `README.md` (badge, `copper-X.Y.Z.zip` examples,
-footer version+date), and `AGENTS.md` (frontmatter version on its own track + `last_updated`).
-
-## Phase 2: CHANGELOG + AGENTS prose (agent judgement)
-
-These need human-readable narrative, so the agent writes them (the script intentionally does not):
-
-1. **CHANGELOG.md**: add a new `## [X.Y.Z] - YYYY-MM-DD` entry at the top (above the previous
-   release), following Keep a Changelog. Summarise the release in one lead paragraph, then
-   `### Added` / `### Changed` / `### Fixed` / `### Deferred` / `### Notes` as appropriate. Use only
-   plain hyphens (no en/em dashes - house rule).
-2. **AGENTS.md**: add a new changelog entry at the top of its `changelog:` list whose **version is
-   the new AGENTS.md frontmatter version** (already bumped by the script) and whose first line reads
-   `'Release vX.Y.Z: <one-line summary>'`, followed by the salient changes.
-
-Choose the semver level honestly: MAJOR = breaking changes, MINOR = new capability /
-backward-compatible, PATCH = fixes only.
+In the root `CHANGELOG.md` (Keep a Changelog), turn `## [Unreleased]` into
+`## [X.Y.Z] - YYYY-MM-DD`, keeping its entries: one lead paragraph, then `### Added`, `### Changed`,
+`### Fixed`, `### Notes` as needed; plain hyphens only. Above it, leave an empty `## [Unreleased]`
+with its fold note, so nothing released stays stranded under it. Per-file history lives in each
+kit's `CHANGELOG.md` (US-339): there is no `AGENTS.md` changelog. Choose the level honestly: MAJOR
+breaks a contract, MINOR adds a capability, PATCH fixes.
 
 ## Phase 3: Validate
 
-1. **Version consistency**: confirm the same `X.Y.Z` appears in `pyproject.toml`, the README badge,
-   and `uv run python -m deploy --version`; and that `CHANGELOG.md` has the new top entry.
-2. **No dashes**: check the edited files for en/em dashes (U+2013 / U+2014) and replace any the bump
-   introduced with plain hyphens.
-3. **Tests**: run `.venv/bin/python -m pytest -q`. Must stay green. Run `prettier --write` on the
-   edited markdown.
+1. `uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/bump-version.py --check` exits 0 at
+   the new version.
+2. **Plugins, before anything is tagged**: `uv run python -m deploy.plugin check --remote`. A
+   warning that the tree has uncommitted changes is expected here. Exit 2: not checked; stop and
+   report why. Exit 0 with `cu` reading `will publish`: go on. A `cu` row reading anything else (the
+   marketplace moved since Phase 0): stop; restart at Phase 1 with an explicit `X.Y.Z` above it,
+   after `git branch -m release/v<new>` and renaming the `## [<old>]` CHANGELOG heading to
+   `## [<new>]`. Exit 1, by verdict:
+   - `changed under a published version` on a kit: bump it in this release. First
+     `uv run python -m deploy.kit bump <slug> patch --cascade --dry-run` lists the dependents whose
+     pins it repoints; each of those changes too. Then run
+     `uv run python -m deploy.kit bump <slug> patch --cascade` for the kit and once for each listed
+     dependent, a dependency before its dependents (a kit reached twice is bumped once). Then the
+     user re-signs them all once, with `! uv run python -m deploy.kit.sign_kits` or in a separate
+     terminal (an agent never reads or uses the custody key). Then
+     `uv run python -m deploy.kit.sign_kits --check` and run this check again.
+   - `lower than published` on a kit: published content is missing from this source (a publish from
+     an unmerged branch, for example), and a patch bump can stay below it. Stop and report where
+     that version came from. Only on the user's decision, bump to an explicit version above it,
+     `uv run python -m deploy.kit bump <slug> X.Y.Z --cascade`, then re-sign as above.
+   - `published, not built`, `deprecated, still needed`, `deprecated, last of its marketplace`: stop
+     and report; each needs its own change (a deprecation release, the dependant changed, or a
+     marketplace emptied by hand) before this release.
+3. `npm run ci:local` exits 0 (exit 2 means a gate could not run: not a pass).
 
-## Phase 4: Commit (GATE 1)
+## Phase 4: Release PR (GATE 1)
 
-Stage the version files and show the user the staged diff. **STOP and ask for explicit approval**
-before committing. On approval:
+Stage exactly the release files: `pyproject.toml`, `README.md`, `kits/core/VERSION`, `uv.lock`,
+`CHANGELOG.md`, and for each kit bumped in Phase 3 `kits/<slug>/cu:kit.md`, `kits/<slug>/CHANGELOG.md`
+and its signature `kits/<slug>.sig`, plus `kits/<slug>.files` and `kits/publishers.allowlist.json`
+if the re-sign changed them. Show the staged diff and check `git status --short` shows nothing else;
+stop for approval (it covers the commit, the push and the PR). Then commit
+(`chore(release): bump framework to vX.Y.Z`) and run `uv run python -m deploy.kit.sign_kits --check`
+on the commit: the commit hook formats Markdown, and a signed file it changed no longer verifies. On
+failure, stop: the user re-signs, the commit is amended, `sign_kits --check` runs again, and
+`git show --stat HEAD` is shown for a fresh approval before anything is pushed. Push the release
+branch (`git push -u origin release/vX.Y.Z`) and open the PR with the battery result in its body
+(`/cu:mr-create`). Ask for the merge only once the PR's checks are green; merge only on the user's
+explicit approval, as a merge commit, on the platform.
+
+## Phase 5: Tag the merge commit (GATE 2)
+
+1. Read the release PR's merge commit from the platform, for example
+   `MERGE_SHA=$(gh pr view <n> --json mergeCommit -q .mergeCommit.oid)` (40 characters). A host
+   whose shell keeps no variables between calls (Claude Code's Bash tool) sets `MERGE_SHA=<the sha>`
+   at the start of each later command, or pastes the SHA in its place; an empty value fails closed.
+   `git checkout main && git pull --ff-only`, then
+   `git merge-base --is-ancestor "$MERGE_SHA" origin/main`; a non-zero exit: stop and report.
+2. `git checkout "$MERGE_SHA"` (detached). There,
+   `uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/bump-version.py --check` exits 0 at
+   `X.Y.Z`, and `uv run python -m deploy.plugin check --remote` exits 0 with `cu` at `will publish`
+   and no WARNING. These are the bytes the tag names: a PR merged before the release can have
+   changed a kit since Phase 3. Anything else: stop and report; nothing is tagged. `main` then holds
+   an untagged `X.Y.Z`: fix the cause in a follow-up PR (a kit bump and re-sign, as in Phase 3),
+   leaving the tracks at `X.Y.Z`, and run this phase again on that PR's merge commit.
+3. Show the tag name and `$MERGE_SHA`; stop for approval. Then tag that commit, never an implicit
+   HEAD (another PR may have merged after the release):
 
 ```bash
-git add pyproject.toml README.md AGENTS.md CHANGELOG.md
-git commit -m "chore(release): bump framework to vX.Y.Z
-
-<short summary of what's in this release>"
+git tag -a vX.Y.Z -m "COPPER vX.Y.Z - <summary>" "$MERGE_SHA"
+git push origin refs/tags/vX.Y.Z
 ```
 
-(`deploy/__init__.py` no longer needs editing - it derives the version from pyproject.toml.)
+Push the tag only, never a branch. `git rev-parse vX.Y.Z^{commit}` equals `$MERGE_SHA`.
 
-## Phase 5: Tag (GATE 2)
+## Phase 6: Plugins (GATE 3)
 
-**STOP and confirm the tag** with the user (name and that it should point at the release commit). On
-approval, create an **annotated** tag on the release commit:
+Run from the tag: `git checkout vX.Y.Z` (detached at the released commit), so the source each
+publish records is the released commit and `drift` can rebuild it; `git checkout main` when done.
+The scratch root is outside the repository (publish refuses one inside it).
 
-```bash
-git tag -a vX.Y.Z -m "COPPER vX.Y.Z - <summary>"
-```
+1. **Clone** the three marketplace repositories into a new folder, `<scratch>/mk`, which must not
+   exist yet (the private ones use the user's existing git credentials; never ask for a token):
 
-Verify the tag points at `HEAD` (`git rev-parse vX.Y.Z^{commit}` == `git rev-parse HEAD`).
+   ```bash
+   uv run python -c "from pathlib import Path; from deploy.plugin.drift import clone_remotes; clone_remotes(Path('<scratch>/mk'))"
+   ```
 
-## Phase 6: Push (GATE 3)
+2. **Check**: `uv run python -m deploy.plugin check --from <scratch>/mk`. One row per plugin: built
+   version, published version, verdict. This is the final gate, on the clone publish will write;
+   Phase 5 checked the tagged commit. Exit 1, or any WARNING, means something moved since then: stop
+   and report, publish nothing, and fix it in a new release (the remedies are Phase 3 step 2's).
+   Exit 2: not checked; stop and report why (a tier with no marketplace yet, a vendor's first
+   plugin, is always "not checked": its repository is created by hand first). The check covers
+   versions, content and retirements, not publish's tier, closed-IP or pin checks, which publish
+   still runs.
+3. **Publish**: `uv run python -m deploy.plugin publish --to <scratch>/mk`. It commits and tags in
+   the local clones only. Show the per-plugin version table (the `check` rows marked
+   `will publish`).
+4. **Push** (stop for approval): `uv run python -m deploy.plugin push --from <scratch>/mk`.
+5. **Drift**: `uv run python -m deploy.plugin drift --remote` exits 0.
 
-**STOP and confirm push** with the user (this is outward-facing and hard to reverse). On approval:
-
-```bash
-git push origin <branch>
-git push origin vX.Y.Z
-```
-
-Confirm the remote has both the commit and the tag.
+A clone or push that fails for credentials is reported as not done; the user runs that step with
+`! <command>`.
 
 ## Phase 7: Report
 
-Summarise: old version -> new version, files changed, commit SHA, tag, and remote push status.
-Remind the user of any release follow-ups (e.g. GitHub release notes, distribution zip via
-`uv run python -m deploy --package`).
+The old and new version, the release PR and its merge commit, the tag, the plugins published (name,
+marketplace, version), the drift result, and any step not done with its reason.
 
 ---
 
-## Example Usage
+## Example usage
 
 ```bash
-/cu:version-bump patch # 3.8.0 -> 3.8.1 (fixes only)
-/cu:version-bump minor # 3.8.0 -> 3.9.0 (new capability)
-/cu:version-bump major # 3.8.0 -> 4.0.0 (breaking)
-/cu:version-bump 4.0.0 # explicit version
+/cu:version-bump patch # 4.2.0 -> 4.2.1 (fixes only)
+/cu:version-bump minor # 4.2.0 -> 4.3.0 (new capability)
+/cu:version-bump 5.0.0 # explicit, required when the tracks differ
 ```
 
----
+## Cross-references
 
-## Cross-References
-
-- **Script**: `${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/bump-version.py` (mechanical files)
-- **Source of truth**: `pyproject.toml` `[project] version`; `deploy/__init__.py` derives from it
-- **Tests**: `tests/unit/test_bump_version.py`
-- **Convention**: forward-only semver; annotated tags on `main`; merges/pushes require explicit
-  approval
+- **Script**: `${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/bump-version.py` (`--check`, the bump)
+- **Battery gate**: `version tracks (TD-211)` in `deploy/local_ci.py`
+- **Plugins**: `uv run python -m deploy.plugin check | publish | push | drift`
+  (`deploy/plugin/README.md`)
+- **Tests**: `tests/unit/test_bump_version.py`, `tests/deploy/test_plugin_check.py`

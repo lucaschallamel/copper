@@ -85,7 +85,7 @@ Immediately after YAML frontmatter, supported files must begin with this pattern
 Use the autofix utility to insert or normalise the required structure in supported story files:
 
 ```bash
-python3 progress-block-autofix.py < backlog-folder > /
+python3 progress-block-autofix.py "$BACKLOG/" # or a single story file
 ```
 
 ### Autofix Behaviour Notes

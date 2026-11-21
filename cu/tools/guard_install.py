@@ -89,10 +89,25 @@ def _read(path: Path) -> str | None:
         return None
 
 
+def delegating_hook(path: Path, strict: bool = True) -> Path | None:
+    """The user's own hook that calls our script, saved beside it as _refuse
+    recommends: the hook git runs, or the `<dir>/<name>` a husky v9 stub in
+    `<dir>/_/` runs while that stub exists (TD-208 S4, S5). `strict`: the saved
+    script is ours byte for byte (what `status` reports); otherwise it carries our
+    marker (what the self guard protects: a CRLF copy still guards, run-5 lead 10)."""
+    places = [path]
+    if path.parent.name == "_" and path.is_file():  # git runs no hook without it (S5)
+        places.append(path.parent.parent / path.name)
+    for place in places:
+        text, saved = _read(place), _read(place.parent / DELEGATE) or ""
+        ours = saved == HOOK if strict else MARKER in saved
+        if text and DELEGATE in text and ours:
+            return place
+    return None
+
+
 def delegated(path: Path) -> bool:
-    """The user's own hook calls our script, saved beside it as _refuse recommends."""
-    text = _read(path)
-    return bool(text) and DELEGATE in text and _read(path.parent / DELEGATE) == HOOK
+    return delegating_hook(path) is not None
 
 
 def _refuse(reason: str) -> int:

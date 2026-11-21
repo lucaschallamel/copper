@@ -271,7 +271,7 @@ Required fields: `claim`, `command`, `expected`, `actual`, `exit_code`, `scope`,
 | Stage | Purpose                                     | Evidence Expectation                                                                                                                                                       |
 | ----- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | S0    | Confirm story, create branch, create YAML   | branch created, story status In Progress, Kanban TODO -> DOING                                                                                                             |
-| S1    | Critically refine scope, ACs, dependencies  | challenge log (per profile minimum), story file updated                                                                                                                    |
+| S1    | Critically refine scope, ACs, dependencies  | challenge log (per profile minimum), story file updated; scope challenged with the `cu:grilling` skill, its decisions in the story's `## Decisions` section                   |
 | S2    | Define execution approach with alternatives | implementation plan with alternatives and "what could go wrong"                                                                                                            |
 | S3    | Produce working artefacts                   | changed files linked to story intent, AC self-review                                                                                                                       |
 | S4    | Formal code/content review                  | `/cu:quality-review` output with PASS/FAIL status (fresh-context review, Phase 4.7)                                                                                        |
@@ -738,10 +738,11 @@ without `O_NOFOLLOW`, such as Windows, the validators refuse every input, so S5 
 The ledger must show coverage (at least one unit, none still open, one covered) and must have
 reviewed every changed path the trust-boundary list matches, and at least one changed path. The
 summary's dispositions enforce the severity rule: a confirmed `critical` or `high` is `fixed`; a
-confirmed `medium` or `low` is `fixed` or `filed:<STORY-ID>`. The audit source ref must be a commit
-of this story's branch. When the full file is present on the machine running the check, it must be
-untracked (outside the repository or ignored), pass its validator, match the digest and agree with
-the summary; when it is absent, the check warns that it did not compare them.
+confirmed `medium`, `low` or `informational` is `fixed` or `filed:<STORY-ID>`, and any other
+severity word is refused. The audit source ref must be a commit of this story's branch. When the
+full file is present on the machine running the check, it must be untracked (outside the repository
+or ignored), pass its validator, match the digest and agree with the summary; when it is absent, the
+check warns that it did not compare them.
 
 The fresh `/cu:arch-review` (Phase 4.7) still runs; the audit's records join its findings in one
 findings table with a `Source` column (`fresh`, `audit`, `author`). Critical and High findings are
@@ -754,7 +755,9 @@ and the summary names it.
 project's trust-boundary list, `trust-boundary-paths.json` in the pipeline audit-trail folder, it
 states `trust boundary touched, not security-sensitive: <reason>` instead. The list is read from the
 default branch, never from the branch under review, so a story cannot edit the list that judges it.
-A project with no list there gets a warning that the path check did not run, never a pass.
+A project with no list there fails S5 for every story, security-sensitive or not (TD-210): the error
+names the starter list, `skills/framework-authoring/resources/trust-boundary-paths.starter.json`, to
+copy there, tailor and commit to the default branch. There is no waiver.
 
 **Execution safety**: the pipeline never runs target code without the sandbox controls the skill
 lists; without them, the review stays source-only and says so (findings it could not reproduce are
