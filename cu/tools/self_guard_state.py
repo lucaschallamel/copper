@@ -92,12 +92,19 @@ class Guard:
             {Path(top, ".git")} if top and Path(top, ".git").is_file() else set()
         )
         self.files |= {gitdir / "HEAD", here / "HEAD"} | pointers
-        self.folders = (
-            {p.parent for p in self.files} | self.runner | {gitdir, link.parent}
+        pointer = {Path(top, ".git")} if top else set()  # a worktree's `.git` file
+        self.folders = (  # BUG-419: its folder is the project root, not a guard folder
+            {p.parent for p in self.files - pointer}
+            | self.runner
+            | {gitdir, link.parent}
         )
         self.folders -= {Path(xdg), Path(xdg, "husky").parent}
         places = [Path(xdg, "git", "config"), Path.home() / ".gitconfig"]
-        self.configs = _included({p.resolve() for p in [*places, gitdir / "config"]})
+        trees = [gitdir, here, *gitdir.glob("worktrees/*")]  # config.worktree (S5)
+        trees = [p / "config.worktree" for p in trees]
+        self.configs = _included(
+            {p.resolve() for p in [*places, gitdir / "config", *trees]}
+        )
 
     @staticmethod
     def _broken_git(cwd: str) -> tuple[str | None, str | None]:

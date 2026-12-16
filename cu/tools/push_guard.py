@@ -43,8 +43,15 @@ CHDIR = {"-C", "--chdir", "-D", "--chdir-dir"}  # env -C, sudo -D: a new directo
 GIT_PLACE = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")  # anywhere: like git -C
 # Allow-list (S5): a segment naming git and push passes only as a judged push, a
 # non-push git command, or one of these, which only print, search or file a PR text.
-READERS = {"echo", "printf", "grep", "egrep", "fgrep", "ag", "ack", "gh", "cat"}
+READERS = {"echo", "printf", "grep", "egrep", "fgrep", "ag", "ack", "cat"}
 READERS |= {"head", "tail", "wc", "sort", "uniq", "cut", "tr", "less", "more", "jq"}
+GH_READS = {
+    "pr",
+    "issue",
+    "release",
+    "search",
+    "browse",
+}  # not `gh alias`: runs sh (BUG-419)
 EXPANDERS = {"eval", "xargs", "source", "."}  # re-read or extend the git words
 ELSEWHERE = re.compile(r"\b(cd|pushd)\b|\s(-C|-D|--git-dir|--work-tree|--chdir)\b")
 ARITHMETIC = re.compile(r"\(\([^()]*\)\)")
@@ -88,6 +95,11 @@ TEXT_SUBS = {"commit", "tag", "notes", "log", "show", "shortlog", "stash", "merg
 TEXT_SUBS |= {"revert", "cherry-pick", "status", "diff", "blame", "add", "rm", "mv"}
 TEXT_SUBS |= {"restore", "describe", "rev-parse", "ls-files", "grep", "config"}
 SECTION_MOVES = {"--rename-section", "--copy-section", "rename-section", "copy-section"}
+# BUG-419 AC8: commit's short options that take a value end a cluster (`-mn`: m="n");
+# `-S[<key>]` and `-u[<mode>]` take only a joined value, never the next word (S4 #6)
+COMMIT_VALUE, COMMIT_JOINED = set("mFcCt"), set("uS")
+SKIPPERS = ("push", "commit", "merge", "rebase", "am", "pull")  # each: --no-verify
+SKIPS_HOOKS = "`--no-verify` skips the git hooks, the cu pre-push guard among them"
 UNRESOLVED = "its destination cannot be determined"
 MARK = "'git push'"  # left where hidden text named git push, so it still counts
 RULE = (
@@ -268,6 +280,12 @@ def _git_args(words: list[str]) -> tuple[list[str], dict] | None:
     return None
 
 
+def _reads(words: list[str]) -> bool:
+    """Only prints, searches or files PR text; `gh` only for its text subcommands."""
+    name = words[0].rsplit("/", 1)[-1] if words else ""
+    return name in READERS or (name == "gh" and len(words) > 1 and words[1] in GH_READS)
+
+
 @functools.lru_cache(maxsize=None)  # noqa: UP033 (functools.cache needs 3.9; 3.8+)
 def _builtins() -> frozenset:
     """Git's builtins, which an alias of the same name never replaces (TD-209), less
@@ -283,6 +301,24 @@ def _builtins() -> frozenset:
             return frozenset()
         names.append(set(done.stdout.split()))
     return frozenset(names[0] - names[1])
+
+
+def _corrects(raw: list[str], dirs) -> bool:
+    """git runs a misspelt command as the nearest one (`psuh`): help.autocorrect."""
+    if any("autocorrect" in w.lower() for w in raw):  # `-c`, GIT_CONFIG_* (S5)
+        return True
+    off = {None, "", "0", "false", "no", "off", "never", "show"}
+    return any(_git(["config", "help.autocorrect"], d) not in off for d in dirs)
+
+
+@functools.lru_cache(maxsize=None)  # noqa: UP033 (functools.cache needs 3.9; 3.8+)
+def _installed() -> frozenset:
+    """Git's commands and the `git-<sub>` programs on PATH; empty if git cannot say."""
+    try:
+        done = subprocess.run(["git", "--list-cmds=main,others"], **RUN)
+    except (OSError, subprocess.SubprocessError):
+        return frozenset()  # then an unknown subcommand is refused: the safe side
+    return frozenset(done.stdout.split()) if done.returncode == 0 else frozenset()
 
 
 def _alias(name: str, cwd: str | None) -> str | None:
@@ -325,6 +361,8 @@ def _expand(words: list[str], raw: list[str], start: int, state: dict):
         if state["lost"] or head["lost"] or lost:  # GIT_DIR, --git-dir, -C "$D" (S4)
             raise Refused(f"{UNRESOLVED} (`git {sub}` may be an alias elsewhere)")
         values = {_alias(sub, d) for d in dirs}
+        if values == {None} and sub not in _installed() and _corrects(raw, dirs):
+            raise Refused(f"{UNRESOLVED} (git may autocorrect `{sub}`: BUG-419 S5)")
         if values == {None}:
             return words, raw, None  # an external `git-<sub>`, or git's own error
         if len(values) > 1:
@@ -462,6 +500,36 @@ def _long(name: str, options: set[str]) -> bool:
         and name.startswith("--")
         and any(o.startswith(name) for o in options)
     )
+
+
+def _judge_no_verify(words: list[str]) -> None:
+    """`git push|commit|merge|rebase --no-verify` (or commit's `-n`) bypasses the hooks
+    (BUG-419 AC8, Rule 07 Control 4). Elsewhere `-n` is `--dry-run` or `--no-stat`."""
+    i = 1
+    while i < len(words) and words[i].startswith("-"):
+        name = words[i].split("=")[0]
+        takes = name in GIT_VALUE | GIT_MOVE and "=" not in words[i]
+        i += 2 if takes else 1
+    sub, args = (words[i], words[i + 1 :]) if i < len(words) else ("", [])
+    if sub not in SKIPPERS:
+        return
+    skip = False  # any word, `--` and option values included (S4 re #3: `-m --`)
+    for arg in args:
+        if skip:
+            skip = False
+            continue
+        name = arg.split("=")[0]
+        if len(name) >= 6 and "--no-verify".startswith(name):  # `--no-v` on (am: S4 r3)
+            raise Refused(SKIPS_HOOKS)
+        if sub == "commit" and re.fullmatch(r"-[A-Za-z]+", arg):
+            for k, letter in enumerate(arg[1:]):
+                if letter == "n":
+                    raise Refused(SKIPS_HOOKS)
+                if letter in COMMIT_JOINED:  # the rest of the cluster is its value
+                    break
+                if letter in COMMIT_VALUE:  # the rest, or the next word, is its value
+                    skip = k == len(arg) - 2
+                    break
 
 
 def _parse_push(args: list[str]) -> list[str] | None:
@@ -788,9 +856,7 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
             state["lost"] = state["lost"] or lost
             continue
         start = next((i for i, w in enumerate(words) if _is_git(w)), None)
-        reader = (
-            bool(words) and words[0].rsplit("/", 1)[-1] in READERS
-        )  # S4: grep git *
+        reader = _reads(words)  # S4: grep git *
         if start is not None and not reader:  # TD-209: an alias call is what it runs
             moved = "a wrapper changes the directory" if wrapper_moved else None
             moved = moved or ("git runs as another user" if as_other else None)
@@ -804,17 +870,19 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
                     judge_command(body, top, kept)
                 state["moved"] = True  # its body may change the branch
                 continue
+        if start is not None and not reader:
+            _judge_no_verify(words[start:])
         name = words[0].rsplit("/", 1)[-1] if words else ""
         mentions, carried = _mentions(raw), piped and state["fed"]
-        if carried and name not in READERS:
+        if carried and not _reads(words):
             raise Refused(f"{UNRESOLVED} (text naming git push is piped onward)")
-        state["fed"] = (mentions and name in READERS) or carried
+        state["fed"] = (mentions and _reads(words)) or carried
         if name in EXPANDERS and start is not None and _fed(words, raw, piped, state):
             raise Refused(f"{UNRESOLVED} (`{name}` runs git with words fed to it)")
         if start is not None and any(_renamed(t) for t in raw):
             raise Refused(f"{UNRESOLVED} (git started under another name)")
         state["said"] |= any(PUSH_WORD.search(t) and "$" not in t for t in raw)
-        if mentions and name not in READERS:
+        if mentions and not _reads(words):
             moved = "a wrapper changes the directory" if wrapper_moved else None
             _judge_mention(words, raw, start, {**state, "lost": state["lost"] or moved})
         if start is not None:
@@ -850,7 +918,8 @@ def main() -> int:
     reason = judge(sys.stdin.read())
     if reason is None:
         return 0
-    print(f"cu push guard: refused `git push`: {reason}. {RULE}", file=sys.stderr)
+    what = "a git hook bypass" if reason == SKIPS_HOOKS else "`git push`"  # S4 #9
+    print(f"cu push guard: refused {what}: {reason}. {RULE}", file=sys.stderr)
     return 2
 
 

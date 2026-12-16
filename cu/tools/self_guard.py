@@ -5,14 +5,14 @@ stderr. It refuses disabling or uninstalling the `cu` plugin, a settings change 
 turns `cu` or every hook off, and removing or redirecting the cu `pre-push` guard.
 Command text and computed file contents only: a guard, not a guarantee (ADR-053 D14).
 It refuses what it cannot compute, and has no off-switch: the user runs these
-commands themselves. State and entry point here; the rules live in
-`self_guard_rules.py` (files) and `self_guard_shell.py` (shell words).
+commands themselves. Rules: `self_guard_rules.py`, `self_guard_shell.py` (shell words).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -34,6 +34,7 @@ from self_guard_rules import (  # noqa: E402
     read_text,
 )
 from self_guard_shell import (  # noqa: E402
+    ASSIGNMENT,
     GLOB,
     assigned,
     copies_over,
@@ -42,10 +43,21 @@ from self_guard_shell import (  # noqa: E402
     names_path,
     plugin_off,
     reads_only,
+    run_positions,
     same,
     walk,
 )
 from self_guard_state import Guard, home_of  # noqa: E402
+
+RUNS_TEXT = re.compile(r"[$`]|[<>]\(")  # `$(..)`, `eval "$x"`, `source <(..)`
+EXPANDS = re.compile(r"`|\$(?![A-Za-z_]\w*|\{[A-Za-z_]\w*\})")
+
+
+def quiet(words: list[str]) -> bool:
+    """Only assignments, each `$` a plain `$NAME`/`${NAME}`: `$(..)`, `$'..'`, `$[..]`,
+    `${x@P}`, `${a[..]}` can run a command (S4 r3 #1, S5 F2), as can `env -S..` (S5)."""
+    return all(ASSIGNMENT.match(w) and not EXPANDS.search(w) for w in words)
+
 
 # --- the file tools ------------------------------------------------------------------
 
@@ -134,6 +146,9 @@ def _judge_shell(command: str, guard: Guard, depth: int = 0) -> None:
             raise Refused("an inline program names a Claude settings file")
         if reads_only(words):
             continue
+        if quiet(words):  # BUG-419: `f=<cache>` runs nothing; a settings value counts
+            _judge_settings_words(words, command, here, guard, set(range(len(words))))
+            continue
         if any("$" in w or "`" in w for w in words):
             if targeted:
                 raise Refused(
@@ -147,14 +162,25 @@ def _judge_shell(command: str, guard: Guard, depth: int = 0) -> None:
             _judge_hook(command, segments, owner, grouped)
 
 
+def _plain(command: str, words: list[str]) -> bool:
+    """Nothing in the call can rename or prime the program it runs (S5 delta): every
+    other command only reads; no `$`, backtick or `<(`; no `X=1` (`PATH=`)."""
+    others = [s for s, _ in lex(command) if s != words and not reads_only(s)]
+    assigns = any(map(ASSIGNMENT.match, words))
+    return not RUNS_TEXT.search(command) and not others and not assigns
+
+
 def _judge_settings_words(
-    words: list[str], command: str, here: str, guard: Guard
+    words: list[str], command: str, here: str, guard: Guard, runs: set | None = None
 ) -> None:
+    if runs is None:  # BUG-419 AC2: a cache file run or read is no write
+        runs = run_positions(words) if _plain(command, words) else set()
     named = any(
-        names_path(w, guard.settings | guard.cache, here)
+        names_path(w, guard.settings, here)
+        or (i not in runs and names_path(w, guard.cache, here))
         or names_path(w, guard.homes, here, deep=False)
         or claude_settings(Path(here, os.path.expanduser(w)).resolve())
-        for w in words
+        for i, w in enumerate(words)
     )
     if named or (".claude" in command and set(words) & set(SETTINGS_NAMES)):
         raise Refused("it writes Claude settings or plugin files that can enable cu")
@@ -196,7 +222,7 @@ def _judge_hook(
             or ("hooks" in program and (".git" in program or "husky" in program))
         ):
             raise Refused("an inline program names the cu pre-push guard")
-        if here is None or reads_only(words):
+        if here is None or reads_only(words):  # not `quiet`: `h=<hook>` (S5 delta #2)
             continue
         if any(Path(w.rstrip("/")).name in names for w in words[1:]):
             raise Refused("it copies or moves over a folder that holds the cu guard")

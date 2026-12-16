@@ -1,8 +1,4 @@
-"""The shell words behind the cu self guard (TD-208): how a command splits, which
-commands only read, what a `claude plugin` command does, and which path a word names.
-Pure functions, no state; split by job from `self_guard_rules.py` at S5. Standard
-library only.
-"""
+"""The shell words behind the cu self guard (TD-208): splits, readers, paths. Stdlib."""
 
 from __future__ import annotations
 
@@ -17,6 +13,7 @@ PLUGIN_OFF = {"disable", "uninstall", "remove", "rm"}
 CU_KEY = re.compile(r"^cu(@.+)?$")
 EVERY = re.compile(r"--all|-[A-Za-z]*a[A-Za-z]*")  # `disable -a`: every plugin
 UNKNOWN = re.compile(r"[$`{}*?\[]")  # the shell fills these in after the guard looks
+NOT_RUN = re.compile(UNKNOWN.pattern + "|guard_inst", re.I)  # `{cp,a,b}`, installer
 GLOB = re.compile(r"[*?\[]")
 BRACES = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")  # `{a,b}`, `{1..3}`; never `{}`
 SCOPE = {"-s", "--scope"}  # `plugin disable -s user <name>`: a value, not the name
@@ -35,6 +32,10 @@ INTERPRETERS = {"python", "python3", "node", "perl", "ruby", "php", "deno", "bun
 INTERPRETERS |= {"pwsh", "powershell", "osascript", "lua", "Rscript"}
 GIT_READS = {"diff", "log", "show", "status", "blame", "add", "commit", "ls-files"}
 GIT_READS |= {"grep"}  # none writes the file it names (add and commit write .git)
+SED_E = {"-e", "--expression"}
+SED_SAFE = {"--quiet", "--silent", "--regexp-extended", "--separate", "--posix", *SED_E}
+SED_SAFE |= {"--unbuffered", "--null-data", "--debug", "--sandbox"}  # print only
+SED_WRITES = re.compile(r"[wWe]")  # sed `w file`, `e cmd`: judged, never a reader
 
 
 SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
@@ -107,12 +108,50 @@ def reads_only(words: list[str]) -> bool:
         return False
     rest = _command(words)
     head = Path(rest[0]).name if rest else ""
+    if head == "sed":
+        return _sed_reads(rest[1:])
     if head == "git":
         if any(w.startswith(GIT_RUNS) for w in rest):
             return False
         verbs = [w for w in rest[1:] if not w.startswith("-")]
         return bool(verbs) and verbs[0] in GIT_READS
     return head in READERS
+
+
+def _sed_reads(args: list[str]) -> bool:
+    """`sed` prints only: safe options (no `-i` in a cluster, no `-f`, no joined
+    `-e`) and no `w`/`e` command in its script (S4 #3)."""
+    taken = {i + 1 for i, a in enumerate(args) if a in SED_E}  # the -e scripts
+    opts = [a for i, a in enumerate(args) if a.startswith("-") and i not in taken]
+    if any(not (re.fullmatch(r"-[nErsuz]+", a) or a in SED_SAFE) for a in opts):
+        return False
+    scripts = [args[i] for i in taken if i < len(args)]
+    scripts = scripts or [a for a in args if not a.startswith("-")][:1]
+    unseen = any(
+        UNKNOWN.search(s) for s in scripts
+    )  # `"$X"`: filled in later (S4 re #2)
+    return (
+        bool(scripts) and not unseen and not any(SED_WRITES.search(s) for s in scripts)
+    )
+
+
+def run_positions(words: list[str]) -> set[int]:
+    """The program: run there, not written (BUG-419 AC2); never a folder or an option's
+    value (`env -C <dir>`: S4 #4). Not an interpreter's script: `LUA_INIT`, `PERL5OPT`
+    and the like run code that writes it (S5 delta 3)."""
+    at = 0  # as `launched`, on the words: a later `A=1` must not shift the index
+    while at < len(words) and (
+        ASSIGNMENT.match(words[at])
+        or Path(words[at]).name in LAUNCHERS
+        or words[at].startswith("-")
+        or re.fullmatch(r"\d+(\.\d+)?[smhd]?", words[at])
+    ):
+        at += 1
+    if at >= len(words) or (at and words[at - 1].startswith("-")):
+        return set()
+    word = words[at]
+    unsafe = NOT_RUN.search(word) or os.path.isdir(os.path.expanduser(word))
+    return set() if unsafe else {at}
 
 
 def plugin_off(words: list[str], markets: set[str]) -> bool:
