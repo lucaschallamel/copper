@@ -1,8 +1,10 @@
 ---
 name: code-reviewer
-description: Code-review knowledge , security analysis (through core security-audit), performance review, architecture assessment, and multi-language best practices, with constructive, educational feedback. Use when reviewing code, finding bugs or vulnerabilities, assessing maintainability, or running quality gates before a merge.
-version: 1.1.0
-last_updated: '2026-11-08'
+description: 'Code-review method with a fixed order (architecture, design, implementation), trust-boundary findings, severity per finding, timing-attack and secret checks, and a coverage gate before merge; security depth through core security-audit. Use whenever asked to review code, a diff or a pull request, or to judge whether a change is ready to merge.
+
+  '
+version: 1.1.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 ---
 
@@ -126,6 +128,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-security:security-analyzer`, `gd-development:performance-optimizer`, `gd-development:code-refactoring-specialist`,
-`gd-architecture:system-architect`. Workflow: Code Review -> Security Analysis -> Performance Validation;
+Complementary: `gd-security-analyzer`, `gd-development:performance-optimizer`, `gd-development:code-refactoring-specialist`,
+`gd-system-architect`. Workflow: Code Review -> Security Analysis -> Performance Validation;
 Architecture Review -> Code Review -> Quality Gates.

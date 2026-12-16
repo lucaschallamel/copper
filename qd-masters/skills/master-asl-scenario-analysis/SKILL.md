@@ -62,5 +62,5 @@ step 4 (bad luck in a specific firefight). Check the arithmetic before blaming t
 
 This skill prepares for a scenario and reviews it afterwards. What the rules permit is
 `qd-masters:master-asl-rules`; how to fight a situation once play begins is `qd-masters:master-asl-doctrine`;
-teaching and pacing a learner is `qd-coaches:coach-asl`. The in-game advisory loop is
+teaching and pacing a learner is `qd-coach-asl`. The in-game advisory loop is
 `qd-masters:master-asl-play-partner`.

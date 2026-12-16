@@ -1,8 +1,10 @@
 ---
 name: cicd-builder
-description: CI/CD pipeline architecture knowledge , multi-stage build automation, deployment pipelines, GitOps workflows, DevSecOps integration, and quality gates across GitHub Actions, GitLab CI, Jenkins, and Azure DevOps. Use when setting up CI/CD, automating builds and deployments, or designing pipeline orchestration with security and compliance gates.
-version: 1.0.0
-last_updated: '2026-06-14'
+description: 'CI/CD design procedure with target KPIs (builds under five minutes, commit-to-production lead time), SAST and DAST gates, one immutable artifact promoted through environments, automated rollback and managed secrets. Use before designing, rewriting or reviewing a build or deployment pipeline (GitHub Actions, GitLab CI, Jenkins, Azure DevOps) or a release process.
+
+  '
+version: 1.0.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 ---
 
@@ -117,5 +119,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `gd-devops:deployment-ops-manager`, `gd-devops:iac-automation-engineer`, `gd-devops:resource-monitor`,
-`gd-architecture:system-architect`, `gd-security:security-analyzer`. Workflow: Architecture -> Pipeline Construction ->
+`gd-system-architect`, `gd-security-analyzer`. Workflow: Architecture -> Pipeline Construction ->
 Security Integration -> Testing -> Deployment -> Monitoring.

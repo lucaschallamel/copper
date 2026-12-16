@@ -140,8 +140,8 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-sme-quant-finance` (advanced quantitative modelling), `qd-smes:sme-risk-management`
-(portfolio risk analysis), `qd-coaches:coach-trading` (trading psychology and discipline),
-`qd-masters:master-economist` (macro market context), `qd-smes:sme-day-trading` (intraday execution expertise).
+(portfolio risk analysis), `qd-coach-trading` (trading psychology and discipline),
+`qd-master-economist` (macro market context), `qd-smes:sme-day-trading` (intraday execution expertise).
 Specialists: `qd-sme-machine-learning` (ML for trading signals), `qd-sme-data-engineering`
 (high-frequency data systems), `qd-smes:sme-cloud-architect` (trading infrastructure),
 `qd-smes:sme-swing-trading` (multi-day system strategies), `qd-smes:sme-long-term-investing` (portfolio

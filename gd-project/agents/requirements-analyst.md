@@ -47,4 +47,4 @@ Proactively load Use the `gd-project:requirements-analyst` skill. when the task 
 ## Cross-References
 
 - Skill: `gd-project:requirements-analyst` (owns the methodologies, frameworks, and KPIs)
-- Related command: /gd-project:requirements-analyst
+- Related command: /gd-project:requirements-analyst-session

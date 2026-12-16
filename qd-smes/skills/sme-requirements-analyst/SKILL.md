@@ -112,8 +112,8 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-business` (business analysis collaboration), `qd-smes:sme-software-engineer`
+Complementary: `qd-coach-business` (business analysis collaboration), `qd-smes:sme-software-engineer`
 (technical requirements implementation), `qd-smes:sme-project-manager` (project requirements management),
-`qd-coaches:coach-agile` (agile requirements practices). Specialists: `qd-smes:sme-analytics` (data requirements
-analysis), `qd-smes:sme-ux` (user experience requirements), `qd-coaches:coach-change` (requirements change
+`qd-coach-agile` (agile requirements practices). Specialists: `qd-smes:sme-analytics` (data requirements
+analysis), `qd-smes:sme-ux` (user experience requirements), `qd-coach-change` (requirements change
 management), `qd-smes:sme-data-governance` (compliance requirements analysis).

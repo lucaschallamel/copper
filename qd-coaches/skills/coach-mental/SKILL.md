@@ -85,6 +85,6 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-performance` (overall performance enhancement), `qd-coaches:coach-meditation`
-(mindfulness integration), `qd-coaches:coach-executive` (leadership mental skills), `qd-smes:sme-neuroscience`
+(mindfulness integration), `qd-coaches:coach-executive` (leadership mental skills), `qd-sme-neuroscience`
 (brain-science foundation). Specialists: `qd-coaches:coach-fitness` (physical-mental connection),
-`qd-smes:sme-sleep` (cognitive recovery).
+`qd-sme-sleep` (cognitive recovery).

@@ -96,5 +96,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-business` (practice business model), `qd-coaches:coach-sales` (converting inquiries
-to clients), `qd-sme-copywriting` (compelling practice descriptions). Specialists: `qd-smes:sme-seo`
-(advanced search optimisation), `qd-smes:sme-analytics` (advanced tracking and metrics).
+to clients), `qd-sme-copywriting` (compelling practice descriptions). Specialists: `qd-sme-seo`
+(advanced search optimisation), `qd-sme-analytics` (advanced tracking and metrics).

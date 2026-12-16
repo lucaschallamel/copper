@@ -126,6 +126,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-architecture:system-architect`, `gd-development:code-refactoring-specialist`, `gd-development:code-reviewer`,
+Complementary: `gd-system-architect`, `gd-development:code-refactoring-specialist`, `gd-development:code-reviewer`,
 `gd-development:dependency-manager`. Workflow: Analysis -> Optimisation -> Implementation; Performance Review ->
 Tuning -> Validation; Architecture Design -> Performance Testing -> System Optimisation.

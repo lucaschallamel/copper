@@ -112,12 +112,12 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-smes:sme-security` (cybersecurity risk management), `qd-smes:sme-finance` (financial risk
-analysis), `qd-smes:sme-legal-tech` (legal and compliance risks), `qd-coaches:coach-business` (strategic risk
-alignment), `qd-smes:sme-data-governance` (data privacy risks), `qd-masters:master-economist` (economic and
+analysis), `qd-smes:sme-legal-tech` (legal and compliance risks), `qd-coach-business` (strategic risk
+alignment), `qd-smes:sme-data-governance` (data privacy risks), `qd-master-economist` (economic and
 market risks). Specialists: `qd-smes:sme-business-intelligence` (risk analytics and reporting),
 `qd-coach-crisis` (crisis management planning), `qd-smes:sme-project-manager` (project risk management),
-`qd-coaches:coach-change` (change risk mitigation), `qd-masters:master-systems-thinking` (systemic risk analysis),
+`qd-coach-change` (change risk mitigation), `qd-master-systems-thinking` (systemic risk analysis),
 `qd-smes:sme-day-trading` (intraday risk management), `qd-smes:sme-swing-trading` (position risk strategies),
 `qd-smes:sme-long-term-investing` (portfolio risk allocation), `qd-smes:sme-options-trading` (financial
-hedging strategies), `qd-smes:sme-crypto-trading` (digital asset risks), `qd-coaches:coach-trading` (trading risk
+hedging strategies), `qd-smes:sme-crypto-trading` (digital asset risks), `qd-coach-trading` (trading risk
 psychology).

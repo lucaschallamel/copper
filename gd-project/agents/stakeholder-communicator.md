@@ -46,4 +46,4 @@ Proactively load Use the `gd-project:stakeholder-communicator` skill. when the t
 ## Cross-References
 
 - Skill: `gd-project:stakeholder-communicator` (owns the methodologies, frameworks, and KPIs)
-- Related command: /gd-project:stakeholder-communicator
+- Related command: /gd-project:stakeholder-communicator-session

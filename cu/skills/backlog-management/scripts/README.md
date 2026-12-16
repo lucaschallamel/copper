@@ -7,13 +7,15 @@ migrated here from `docs-copper/_templates/us-validation/`.
 ## Contents
 
 - `user-story-validator.py` , validates backlog stories and shared story rules (frontmatter,
-  progress block, body sections).
+  progress block, body sections). A value of the wrong type, or a file it cannot read, is one error
+  naming the field or file (exit 1), never a crash that stops the other files (BUG-418).
 - `epic-validator.py` , validates epic-specific structure and progress fields (incl. per-epic
   dependency DAG / no-cycles). Each epic's `child_stories` must match the cards whose `epic:` names
   it; stated counters are recounted from the children's `status:` (TD-202); the epic's own status
   must agree with them (not Draft once a child started, Done exactly when every child is closed).
-  Exits 2 when `tools/status-vocabulary.json` cannot be read. Children are read from the cards in
-  the epic's own folder, so epics live beside their cards.
+  Exits 2 when `tools/status-vocabulary.json` cannot be read, or when PyYAML is not installed
+  (TD-226: run it with a Python that has PyYAML). Children are read from the cards in the epic's own
+  folder, so epics live beside their cards.
 - `dependency-resolver.py` , resolves the GLOBAL cross-epic dependency tree from every story's
   `depends_on:` frontmatter. Detects dangling deps + cycles, and emits the topological order, the
   unblock-the-most ranking, ready-now / near-ready lists, and a Mermaid overview to a generated

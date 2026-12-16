@@ -45,4 +45,4 @@ Proactively load Use the `gd-development:mobile-app-developer` skill. when the t
 
 - Skill: `gd-development:mobile-app-developer` (owns the methodologies, the patterns, and the safety
   rules)
-- Related command: /gd-development:mobile-app-developer
+- Related command: /gd-development:mobile-app-developer-session

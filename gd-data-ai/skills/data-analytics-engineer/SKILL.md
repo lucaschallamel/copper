@@ -1,8 +1,8 @@
 ---
 name: data-analytics-engineer
 description: Data analytics and business-intelligence knowledge , the modern data stack, ETL/ELT, dbt and dimensional modelling, SQL optimisation, BI dashboards, streaming analytics, and metrics design. Use when building analytics infrastructure, designing metrics, creating dashboards, or implementing data pipelines.
-version: 1.0.0
-last_updated: '2026-06-14'
+version: 1.1.0
+last_updated: '2026-11-21'
 maintained_by: Lucas Challamel
 ---
 
@@ -53,6 +53,75 @@ technical and business stakeholders across product, financial, marketing, and op
    tracking.
 5. **Performance Engineering** , optimise queries, partition strategies, and cost management.
 6. **Metrics Governance** , establish KPI definitions, attribution models, and business logic.
+
+## Workflow: from business question to trusted metric
+
+**Inputs**: the business question or metric request, the source systems and their owners, the target
+warehouse and BI tool, the freshness the consumers need, and who will read the result.
+
+1. **Frame the metric.** Write it as one sentence: what is counted, at what grain, over which time
+   window, with which filters, and who owns it. Ask for any part that is missing before modelling.
+2. **Profile the sources.** For each source table record row counts, the key, null rates on joined
+   columns, the grain, and how late data arrives. Note every surprise.
+3. **Model in layers.** Build one staging model per source (rename, cast, deduplicate), then facts
+   and dimensions at the declared grain. Use SCD Type 2 only for attributes reported historically.
+4. **Test before trusting.** Add `unique` and `not_null` on keys, `relationships` on joins, a
+   freshness check that matches the SLA, and an anomaly check on the metric itself.
+5. **Define the metric once** in the semantic layer. Dashboards read that definition; they never
+   re-implement its SQL.
+6. **Optimise.** Read the query plan; partition or cluster on the date filter; make large models
+   incremental with a merge and a stated lookback window.
+7. **Publish and document**: owner, definition, lineage, freshness SLA and access controls.
+
+**Outputs**: models, tests, the metric definition, the dashboard tile, and a documentation entry.
+**Done check**: tests pass, freshness is inside the SLA, the metric reconciles with the source
+system within the agreed tolerance, and the owner has signed off the definition.
+
+### Worked example
+
+Input: "Marketing wants weekly active customers by acquisition channel in Looker, refreshed daily."
+Sources: `app_events` (about 40M rows a day), `crm_customers` (Salesforce via Fivetran) and
+`marketing_touches`.
+
+Expected output:
+
+- **Definition**: weekly active customers = distinct `customer_id` with at least one qualifying
+  event in the ISO week (Monday to Sunday, UTC); channel = first-touch channel; owner = Head of
+  Marketing Analytics.
+- **Models**: `stg_app_events` (incremental, partitioned on `event_date`, 3-day lookback),
+  `stg_crm_customers`, `stg_marketing_touches`, `dim_customer` (first-touch channel from the
+  touches), and `fct_customer_activity_daily` at customer-day grain.
+- **Metric SQL** (check the warehouse's week-start setting so `week` means ISO week):
+
+```sql
+select date_trunc('week', a.activity_date) as week_start,
+       coalesce(c.acquisition_channel, 'unattributed') as acquisition_channel,
+       count(distinct a.customer_id) as weekly_active_customers
+from {{ ref('fct_customer_activity_daily') }} a
+left join {{ ref('dim_customer') }} c on c.customer_id = a.customer_id
+group by 1, 2
+```
+
+- **Tests**: keys unique and not null; freshness warns at 26h and errors at 48h; last week's total
+  reconciles with the product team's figure within 1%.
+- **Open question for the owner**: customers with no touch are reported as `unattributed`, not
+  dropped. Confirm before go-live.
+
+### Errors and edge cases
+
+- **Ambiguous request** ("build us a dashboard"): ask which decision it supports and which three to
+  five questions it must answer, then propose a scoped first version.
+- **Conflicting definitions** (two teams count "active" differently): do not pick one. Show both
+  with their figures for the same period, ask the owner to choose, and label the tile provisional.
+- **No stable key or duplicate rows**: deduplicate in staging with a written rule (for example the
+  latest `_loaded_at`) and test it. If no key exists at all, stop and report; never invent one.
+- **Totals do not reconcile**: compare row counts layer by layer to find where they diverge. Ship
+  only inside tolerance, or with the owner's written acceptance of the gap.
+- **Personal data requested**: aggregate or pseudonymise, apply row-level security, and get approval
+  (see the safety rules below).
+- **Tool unavailable** (no warehouse access, dbt not installed, BI tool unreachable): deliver the
+  SQL, dbt YAML and metric spec marked "not executed", list the commands that validate them, and
+  never report test results that were not run.
 
 ## Success Metrics & KPIs
 
@@ -131,6 +200,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-data-ai:ml-pipeline-engineer`, `gd-data-ai:ai-integration-specialist`, `gd-architecture:system-architect`.
+Complementary: `gd-data-ai:ml-pipeline-engineer`, `gd-data-ai:ai-integration-specialist`, `gd-system-architect`.
 Workflow: Data Modelling -> Pipeline Development -> Dashboard Creation; Metrics Design ->
 Implementation -> Monitoring.

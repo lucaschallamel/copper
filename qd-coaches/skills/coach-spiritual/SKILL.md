@@ -86,5 +86,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-life` (purpose in practical life), `qd-coaches:coach-meditation` (deep practice
-instruction), `qd-coaches:coach-wellness` (body-spirit integration). Specialists: `qd-smes:sme-psychology`
+instruction), `qd-coaches:coach-wellness` (body-spirit integration). Specialists: `qd-sme-psychology`
 (psychological-spiritual integration).

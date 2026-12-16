@@ -47,4 +47,4 @@ Proactively load Use the `gd-project:project-template-manager` skill. when the t
 ## Cross-References
 
 - Skill: `gd-project:project-template-manager` (owns the template architecture, patterns, and KPIs)
-- Related command: /gd-project:project-template-manager
+- Related command: /gd-project:project-template-manager-session

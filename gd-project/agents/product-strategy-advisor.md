@@ -48,4 +48,4 @@ Proactively load Use the `gd-project:product-strategy-advisor` skill. when the t
 ## Cross-References
 
 - Skill: `gd-project:product-strategy-advisor` (owns the methodologies, frameworks, and KPIs)
-- Related command: /gd-project:product-strategy-advisor
+- Related command: /gd-project:product-strategy-advisor-session

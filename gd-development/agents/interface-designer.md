@@ -48,4 +48,4 @@ Proactively load Use the `gd-development:interface-designer` skill. when the tas
 
 - Skill: `gd-development:interface-designer` (owns the methodologies, the accessibility standards, and
   the safety rules)
-- Related command: /gd-development:interface-designer
+- Related command: /gd-development:interface-designer-session

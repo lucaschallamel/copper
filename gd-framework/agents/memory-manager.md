@@ -47,4 +47,4 @@ Proactively load Use the `gd-framework:memory-manager` skill. when the task ment
 
 - Skill: `gd-framework:memory-manager` (owns the methodologies, the conciseness protocol, and the
   safety rules)
-- Related command: /gd-framework:memory-manager
+- Related command: /gd-framework:memory-manager-session

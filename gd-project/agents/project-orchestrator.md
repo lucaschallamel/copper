@@ -49,4 +49,4 @@ Proactively load Use the `gd-project:project-orchestrator` skill. when the task 
 
 - Skill: `gd-project:project-orchestrator` (owns the orchestration patterns, methodologies, and
   KPIs)
-- Related command: /gd-project:project-orchestrator
+- Related command: /gd-project:project-orchestrator-session

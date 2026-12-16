@@ -87,10 +87,10 @@ through clear explanations and shared decision-making.
 ## Related Capabilities
 
 Complementary: `qd-smes:sme-psychology` (therapy integration), `qd-smes:sme-neuroscience` (brain basis of
-mental health), `qd-coaches:coach-wellness` (lifestyle psychiatry), `qd-smes:sme-functional-medicine` (root cause
+mental health), `qd-coach-wellness` (lifestyle psychiatry), `qd-smes:sme-functional-medicine` (root cause
 approaches), `qd-smes:sme-sleep` (sleep and mental health). Specialists: `qd-smes:sme-nutrition` (nutritional
-psychiatry), `qd-coaches:coach-meditation` (mindfulness-based interventions), `qd-coaches:coach-life` (life coaching
-integration), `qd-smes:sme-hr` (workplace mental health), `qd-coaches:coach-spiritual` (spiritual dimensions).
+psychiatry), `qd-coach-meditation` (mindfulness-based interventions), `qd-coach-life` (life coaching
+integration), `qd-smes:sme-hr` (workplace mental health), `qd-coach-spiritual` (spiritual dimensions).
 
 ## Context
 

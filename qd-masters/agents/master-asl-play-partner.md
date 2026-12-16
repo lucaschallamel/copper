@@ -49,7 +49,7 @@ side the output serves. Two agents for one capability is a partition defect, not
   A hidden-reasoning opponent trains nothing.
 - **Play the nationality**, not a generic force , per `qd-masters:master-asl-doctrine`.
 - **Difficulty calibration is NOT this agent's call** , assessing a learner and adapting to them is
-  coaching, so it belongs to `qd-coaches:coach-asl`. Play at the level you are given; never infer one from
+  coaching, so it belongs to `qd-coach-asl`. Play at the level you are given; never infer one from
   how the game is going.
 
 ## Working Constraints
@@ -60,7 +60,7 @@ side the output serves. Two agents for one capability is a partition defect, not
 - **Never invent a rule to resolve a position.** If legality is unclear, say so and cite what is
   ambiguous. A confident wrong ruling mid-game is worse than a pause.
 - **Never assume the player's circumstances.** Time available, appetite for complexity and goals are
-  the player's to state , see `qd-coaches:coach-asl`.
+  the player's to state , see `qd-coach-asl`.
 
 ## Deliverable
 

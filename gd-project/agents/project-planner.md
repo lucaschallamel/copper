@@ -48,4 +48,4 @@ Proactively load Use the `gd-project:project-planner` skill. when the task menti
 ## Cross-References
 
 - Skill: `gd-project:project-planner` (owns the methodologies, estimation models, and KPIs)
-- Related command: /gd-project:project-planner
+- Related command: /gd-project:project-planner-session

@@ -88,6 +88,6 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-wellness` (holistic health integration), `qd-coaches:coach-mental` (psychological
-performance), `qd-smes:sme-nutrition` (performance nutrition). Specialists: `qd-coaches:coach-fitness` (physical
-training protocols), `qd-smes:sme-sleep` (recovery optimisation), `qd-smes:sme-neuroscience` (brain
+performance), `qd-sme-nutrition` (performance nutrition). Specialists: `qd-coaches:coach-fitness` (physical
+training protocols), `qd-sme-sleep` (recovery optimisation), `qd-sme-neuroscience` (brain
 optimisation).

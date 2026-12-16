@@ -133,5 +133,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `gd-framework:context-manager`, `gd-framework:memory-manager`, `gd-framework:session-continuity-manager`,
-`gd-architecture:system-architect`. Workflow: Gap Analysis -> Design -> Validation; Creation -> Architecture
+`gd-system-architect`. Workflow: Gap Analysis -> Design -> Validation; Creation -> Architecture
 Review -> Integration.

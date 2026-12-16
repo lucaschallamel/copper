@@ -50,4 +50,4 @@ Proactively load Use the `gd-security:security-analyzer` skill. when the task me
 ## Cross-References
 
 - Skill: `gd-security:security-analyzer` (owns the methodologies and the safety rules)
-- Related command: /gd-security:security-analyzer
+- Related command: /gd-security:security-analyzer-session

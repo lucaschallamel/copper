@@ -94,5 +94,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-business` (innovation-driven growth), `qd-coaches:coach-leadership` (leading
-transformation), `qd-smes:sme-product-manager` (product innovation execution). Specialists:
-`qd-smes:sme-design-thinking` (deep design expertise), `qd-sme-futurist` (long-term trend analysis).
+transformation), `qd-sme-product-manager` (product innovation execution). Specialists:
+`qd-sme-design-thinking` (deep design expertise), `qd-sme-futurist` (long-term trend analysis).

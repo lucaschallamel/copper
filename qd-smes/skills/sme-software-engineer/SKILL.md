@@ -120,11 +120,11 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-cto` (strategic technology leadership), `qd-smes:sme-devops` (infrastructure and
+Complementary: `qd-coach-cto` (strategic technology leadership), `qd-smes:sme-devops` (infrastructure and
 deployment excellence), `qd-smes:sme-security` (application security expertise),
-`qd-smes:sme-requirements-analyst` (technical requirements analysis), `qd-coaches:coach-quality-assurance`
+`qd-smes:sme-requirements-analyst` (technical requirements analysis), `qd-coach-quality-assurance`
 (development quality practices). Specialists: `qd-smes:sme-data-engineer` (big data and analytics
 systems), `qd-smes:sme-ml-engineer` (machine learning integration), `qd-smes:sme-cloud-architect`
 (cloud-native architectures), `qd-smes:sme-technical-writer` (code documentation and API docs),
-`qd-smes:sme-performance-engineer` (code performance optimisation), `qd-masters:master-process-orchestrator`
+`qd-smes:sme-performance-engineer` (code performance optimisation), `qd-master-process-orchestrator`
 (development workflow automation).

@@ -1,8 +1,8 @@
 ---
 name: backlog-management
 description: Create, review, and validate backlog items using structured templates and story-type guidance. Provides the user story template, eight story-type guidance files, and three Python validation scripts as skill resources, plus a story-type selection guide for choosing the right backlog item format. Use when authoring user stories, epics, bugs, technical debt items, security items, spikes, CI items, or risk actions.
-version: 1.1.2
-last_updated: '2026-11-02'
+version: 1.2.1
+last_updated: '2026-12-06'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: any agent or command creating or reviewing backlog items | Secondary: sprint planning, backlog grooming, story kickoffs'
 ---
@@ -133,6 +133,74 @@ what _could_ be promoted, never what _should_ be.
 - Keep progress updates in reverse chronological order
 - Use collapsed callout format for progress updates
 
+### Worked Example
+
+**Request**: "The nightly export now takes 40 minutes instead of 5 since we added the audit columns.
+Log it."
+
+1. **Pick the type** with the selection heuristics: the behaviour is a regression against a known
+   good state, so it is a defect (`BUG`), not technical debt (no deliberate shortcut) and not a
+   spike (the cause is suspected, the fix is not yet known but is in reach).
+2. **Number it**: list `docs-copper/roadmap/backlog/BUG-*.md`, take the highest number plus one (say
+   `BUG-031`), slug `nightly-export-8x-slower-after-audit-columns`.
+3. **Fill the frontmatter** with every required field the BUG guidance
+   (`resources/story-types/BUG-defect-guidance.md`) lists, for example: `severity: high` (a nightly
+   job overruns its window), `affected_version` from the release that added the columns,
+   `reproduction_steps` (run the nightly export on production volume; compare with the run before
+   the audit columns), `environment: production`, `status: Draft`, today in `created` and
+   `last_modified`.
+4. **Write verifiable criteria**: "the nightly export finishes in 10 minutes or less on the
+   production data volume", "the audit columns are still exported", "a test fails if the export
+   query loses its index"; not "the export is fast again".
+5. **Validate**: `python3 scripts/user-story-validator.py docs-copper/roadmap/backlog/BUG-031-*.md`
+   must exit 0 before the card is shown to the user.
+
+The card stays `Draft` until the Ready bar holds; promoting it is the user's call.
+
+### Worked Example: a story that is really a spike
+
+**Request**: "As a shopper I want catalogue search to return results in under a second, so that I
+find products quickly. We have not decided which search engine to use yet."
+
+1. **Pick the type**: the sentence is shaped like a user story, but nobody can write verifiable
+   criteria until the engine is chosen. The deciding question (heuristic 1) is "is the outcome a
+   capability or a decision?"; here it is a decision, so file a spike (`SP`) now and the user story
+   after it, with a `depends_on` link to the spike.
+2. **Fill the frontmatter**: the base fields plus the four the validator requires for
+   `story_type: spike` (`resources/story-types/SP-spike-guidance.md`): `research_question`,
+   `time_box` (for example `'16 hours'`), `expected_outcome` (an ADR and follow-up stories) and
+   `decision_deadline`; `story_points: 0`, since spikes earn no velocity points.
+3. **Validate** `SP-012-choose-a-search-engine-for-the-catalogue.md`. With `decision_deadline` left
+   out, the validator exits 1 and reports:
+
+   ```text
+   [ERROR] SP-012-choose-a-search-engine-for-the-catalogue.md: [YAML] MISSING_TYPE_SPECIFIC_FIELD - Missing required spike field: 'decision_deadline'
+   ```
+
+4. **Fix**: ask the user when the decision is needed (never invent a date), add
+   `decision_deadline: 2026-12-05` (the date given), and rerun; the validator reports that all
+   validations passed and exits 0.
+
+The same check applies to every type: the validator names the missing field, and the type's guidance
+file says what belongs in it.
+
+### When Information Is Missing or a Check Fails
+
+- **The request lacks what a criterion needs** (no target number, no affected version): write the
+  card with the known facts, put the gap as an open question in the body, and keep it `Draft`; never
+  invent a threshold.
+- **The type is genuinely ambiguous** (debt or defect, spike or story): state the two candidates and
+  the deciding question to the user rather than choosing silently.
+- **The number is already taken** (two people filed at once): take the next free number and rename
+  the file; never reuse or overwrite an existing card.
+- **A `depends_on` target does not exist**: create or locate the dependency first, or remove the
+  reference and say so; a dangling dependency blocks the Ready bar for ever.
+- **The validator exits 1**: it names the file and the failing rule (frontmatter field, progress
+  block, missing section); fix the card, or run `progress-block-autofix.py` for a progress-block
+  failure. Exit 2 means a usage error: check the path before suspecting the card.
+- **Asked to mark a card `Done`** without its delivery evidence: refuse the edit and point to the
+  delivery pipeline, which sets `Done` only at the merge.
+
 ---
 
 ## Operating Model
@@ -240,26 +308,28 @@ quality rules on backlog items and are invoked by both the local test suite and 
 
 ### Script Inventory
 
-| Script                      | Purpose                                                                                                         | Invocation                                         |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
-| `user-story-validator.py`   | Validates backlog stories (US, TD, CI, SP, SEC, RA) against frontmatter, progress-block, and body-section rules | `python3 scripts/user-story-validator.py <path>`   |
-| `epic-validator.py`         | Validates epic structure; recounts stated counters and checks the epic status against its children (TD-202)     | `python3 scripts/epic-validator.py <path>`         |
-| `progress-block-autofix.py` | Inserts or normalises the required collapsible progress block in supported story files                          | `python3 scripts/progress-block-autofix.py <path>` |
+| Script                      | Purpose                                                                                                         | Invocation                                                |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `user-story-validator.py`   | Validates backlog stories (US, TD, CI, SP, SEC, RA) against frontmatter, progress-block, and body-section rules | `python3 scripts/user-story-validator.py <path>`          |
+| `epic-validator.py`         | Validates epic structure; recounts stated counters and checks the epic status against its children (TD-202)     | `python3 scripts/epic-validator.py <path>` (needs PyYAML) |
+| `progress-block-autofix.py` | Inserts or normalises the required collapsible progress block in supported story files                          | `python3 scripts/progress-block-autofix.py <path>`        |
 
 ### Exit Codes
 
 All scripts follow a shared convention:
 
-| Code | Meaning                                       |
-| ---- | --------------------------------------------- |
-| `0`  | All files pass validation                     |
-| `1`  | One or more files failed validation           |
-| `2`  | Usage error (missing arguments, invalid path) |
+| Code | Meaning                                                                                                 |
+| ---- | ------------------------------------------------------------------------------------------------------- |
+| `0`  | All files pass validation                                                                               |
+| `1`  | One or more files failed validation                                                                     |
+| `2`  | Could not check: usage error (missing arguments, invalid path), or PyYAML missing (`epic-validator.py`) |
 
 ### CI Integration
 
-The `.gitlab-ci.yml` pipeline invokes `user-story-validator.py` on every push to validate all
-backlog items in `docs-copper/roadmap/backlog/`.
+Run `user-story-validator.py` over the backlog folder and `epic-validator.py` over every epic in CI,
+with a Python that has PyYAML: without it, `epic-validator.py` exits 2 (could not check) rather than
+read the epic with a partial parser (TD-226). Fail the CI job on any non-zero exit: 2 is never a
+pass.
 
 ### Test Integration
 

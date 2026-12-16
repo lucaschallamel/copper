@@ -1,8 +1,8 @@
 ---
 name: kit-management
 description: Runtime kit package-manager skill , install and surgically uninstall capability kits onto a host harness. Use when installing a kit, uninstalling a kit, or reasoning about the install-record, dependency-closure resolution, or checksum-gated removal. Tier-2 white-label core (no organisation identity).
-version: 1.0.0
-last_updated: '2026-06-07'
+version: 1.1.0
+last_updated: '2026-11-21'
 maintained_by: Lucas Challamel
 ---
 
@@ -41,6 +41,19 @@ for the MVP).
    , a file whose checksum still matches is removed; a user-modified file is preserved and flagged,
    never blind-deleted; reverse recorded config deltas; refuse if another installed kit still
    depends on this one.
+
+## Quiet project profile (Claude Code)
+
+Claude Code also loads every plugin synced from the user's claude.ai account, in every project.
+SP-132 measured them at about 11,200 tokens of first-call input (cached afterwards) and 112,000
+skill-listing characters against a 30,000-character listing budget; over budget, Claude Code drops
+descriptions from the least-used skills (documented behaviour). A project-level `enabledPlugins`
+entry set to `false` switches a synced plugin off for that project only.
+
+`scripts/quiet-synced-plugins.py` writes that block for the current user's synced plugins into the
+project's `.claude/settings.local.json`, which should be git-ignored (merge only; an entry already
+set is kept; it warns when a new file is not ignored). Run it from the project root, then restart
+Claude Code; `--check` reports without writing. See `scripts/README.md`.
 
 ## Constraints
 

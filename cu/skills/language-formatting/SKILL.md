@@ -1,8 +1,8 @@
 ---
 name: language-formatting
 description: Language and formatting standards for business consulting agents. Use when generating content requiring British English, Markdown formatting, Mermaid diagrams, or LaTeX formulas. Ensures consistency across all agent outputs.
-version: 1.1.0
-last_updated: '2026-10-17'
+version: 1.2.0
+last_updated: '2026-11-21'
 maintained_by: Lucas Challamel
 applies_to: 10/12 agents (all except ocx, agent-creator utility agents)
 ---
@@ -27,9 +27,18 @@ Standard language and formatting conventions for all business consulting agents.
 - **-ence endings**: defence, licence (as noun), offence, pretence
 - **Double consonants**: travelling, modelling, labelled, cancelled, jewellery
 
-**Common Americanisms to Avoid**: | ❌ American | ✅ British | |------------|-----------| |
-organization | organisation | | analyze | analyse | | color | colour | | center | centre | | defense
-| defence | | traveling | travelling | | modeling | modelling | | labeled | labelled |
+**Common Americanisms to Avoid**:
+
+| American     | British      |
+| ------------ | ------------ |
+| organization | organisation |
+| analyze      | analyse      |
+| color        | colour       |
+| center       | centre       |
+| defense      | defence      |
+| traveling    | travelling   |
+| modeling     | modelling    |
+| labeled      | labelled     |
 
 ---
 
@@ -209,6 +218,21 @@ Before finalizing any content, verify:
 - [ ] Consistent heading hierarchy
 - [ ] Proper table formatting
 - [ ] Code blocks with language specification
+
+### Edge Cases and Conflicts
+
+Apply the rules above unless one of these cases holds; then do what the case says and keep the rest
+of the text compliant.
+
+| Case                                                                                | What to do                                                                                                                                                                                                                                          |
+| ----------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A quotation, a citation title or a proper noun uses American spelling               | Keep it verbatim (`World Health Organization`, a quoted contract clause); British spelling applies to your own prose only                                                                                                                           |
+| Code, identifiers, CLI flags, CSS properties, API fields (`color`, `--normalize`)   | Never change them: they are payload, and a "corrected" identifier breaks the code                                                                                                                                                                   |
+| The user or the client explicitly asks for American English or another language     | Follow the request for that deliverable and say so once; the request outranks the default                                                                                                                                                           |
+| Pasted source text contains em dashes, smart quotes or the ellipsis character       | Replace them everywhere outside fenced code, quotations included (punctuation only, since a quotation's wording and spelling stay verbatim; the ASCII rule above is mandatory and the dash gate blocks); leave them only inside a fenced code block |
+| A Mermaid label contains `(`, `)`, `:` or a keyword such as `end`                   | Wrap the label in double quotes (`A["Review (S4)"]`); write a double quote inside a label as `#quot;`; if the diagram still fails to render, simplify the label rather than drop the diagram                                                        |
+| The target renderer does not support Mermaid or LaTeX (plain email, some ticketing) | Give a short text or table equivalent instead, and keep the Mermaid or LaTeX source only where the reader can render it                                                                                                                             |
+| Two rules conflict (a client template mandates its own heading or date style)       | The client's template wins for that document; record the deviation in the handover so the next author does not "fix" it back                                                                                                                        |
 
 ---
 

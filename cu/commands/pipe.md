@@ -271,7 +271,7 @@ Required fields: `claim`, `command`, `expected`, `actual`, `exit_code`, `scope`,
 | Stage | Purpose                                     | Evidence Expectation                                                                                                                                                       |
 | ----- | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | S0    | Confirm story, create branch, create YAML   | branch created, story status In Progress, Kanban TODO -> DOING                                                                                                             |
-| S1    | Critically refine scope, ACs, dependencies  | challenge log (per profile minimum), story file updated; scope challenged with the `cu:grilling` skill, its decisions in the story's `## Decisions` section                   |
+| S1    | Critically refine scope, ACs, dependencies  | challenge log (per profile minimum), story file updated; `cu:grilling` decisions in `## Decisions` (or "no open grey areas"; unattended: open questions in the log)           |
 | S2    | Define execution approach with alternatives | implementation plan with alternatives and "what could go wrong"                                                                                                            |
 | S3    | Produce working artefacts                   | changed files linked to story intent, AC self-review                                                                                                                       |
 | S4    | Formal code/content review                  | `/cu:quality-review` output with PASS/FAIL status (fresh-context review, Phase 4.7)                                                                                        |
@@ -319,6 +319,15 @@ Before advancing any stage from S1 onward, answer these four mandatory questions
 
 Pipeline commands (`init`, `complete`, `force`) are explicit permission to update the story document
 and Kanban board via `/cu:story-update` and `/cu:kanban`.
+
+> [!danger] No new story without the user's formal approval
+>
+> That permission covers **this story only**. The pipeline never creates a backlog story (any type)
+> and never widens another story's scope on its own. A finding outside this story's scope, from any
+> stage or reviewer, is recorded in the stage artefact and listed in the next report to the user
+> under **Proposed stories**: a title, a one-line reason and a size. A story file is created only
+> after the user formally approves that story by name; silence, a merge approval or an approval of
+> another story is not approval. Without it, the finding stays in the artefact.
 
 ### Progress Update Checkpoints
 
@@ -602,8 +611,8 @@ On OpenCode 2 the deploy registers it as the `pipeline-validator` tool through i
 `cu-pipeline-validator` plugin (TD-207, ADR-056). The tool answers `pass`, `fail` or `unverified`;
 `unverified` (the script could not run or check: no Python with PyYAML, scripts changed since the
 deploy, a timeout) is never a pass, and its notes say why. Where no tool is registered (another
-host, the plugin missing), run the script directly and read its JSON and exit code (0 pass, 1 fail,
-2 could not check), for example
+host, the plugin missing), run the script directly with a Python that has PyYAML (without it, it
+exits 2: TD-226) and read its JSON and exit code (0 pass, 1 fail, 2 could not check), for example
 `python3 ${CLAUDE_PLUGIN_ROOT}/tools/pipeline_validator.py verify <story-id> <stage> --root .` (`${CLAUDE_PLUGIN_ROOT}/tools/`
 on Claude Code).
 
@@ -637,7 +646,8 @@ Before recording any stage as `completed`, cu-pipe MUST:
      Stage completion REJECTED. Resolve the missing evidence before retrying.
      ```
 
-4. **No bypass**: Evidence verification failures cannot be bypassed with `force`
+4. **No bypass**: Evidence verification failures cannot be bypassed with `force`, with one
+   exception: the S5 evidence-rule contradiction under Security review below
 
 ### Per-Stage Verification Rules (Implemented in pipeline_validator.py)
 
@@ -732,17 +742,26 @@ folder under the documentation root):
 
 In the template's terms the lines are `Findings summary: <path>`, `Findings digest: sha256:<hex>`,
 `Findings JSON: <path>`, `Coverage ledger: <path>` and `Audit source ref: <commit>`; each line holds
-its value only, and the files are this story's (`<story-id>-s5-`), reached through no symbolic link.
-The check runs the skill's validators (`node` required; missing, it fails and says so; on a platform
-without `O_NOFOLLOW`, such as Windows, the validators refuse every input, so S5 fails closed there).
-The ledger must show coverage (at least one unit, none still open, one covered) and must have
-reviewed every changed path the trust-boundary list matches, and at least one changed path. The
-summary's dispositions enforce the severity rule: a confirmed `critical` or `high` is `fixed`; a
-confirmed `medium`, `low` or `informational` is `fixed` or `filed:<STORY-ID>`, and any other
-severity word is refused. The audit source ref must be a commit of this story's branch. When the
-full file is present on the machine running the check, it must be untracked (outside the repository
-or ignored), pass its validator, match the digest and agree with the summary; when it is absent, the
-check warns that it did not compare them.
+its value only, and the files are this story's (`<story-id>-s5-`), reached through no symbolic link
+and committed: an untracked file, or a working copy that differs from the one at the branch tip,
+fails (TD-216). The check runs the skill's validators (`node` required; missing, it fails and says
+so; on a platform without `O_NOFOLLOW`, such as Windows, the validators refuse every input, so S5
+fails closed there). The ledger must show coverage (at least one unit, none still open, one covered)
+and must have reviewed every changed path the trust-boundary list matches, and at least one changed
+path. The summary's dispositions enforce the severity rule: a confirmed `critical` or `high` is
+`fixed`; a confirmed `medium`, `low` or `informational` is `fixed` or `filed:<STORY-ID>`, and any
+other severity word is refused. The audit source ref must be a commit of this story's branch, and
+every trust-boundary path changed after it is listed in a `Changed after audit: <paths>` evidence
+line (comma-separated exact paths, no glob; a path holding a comma cannot be listed, so S5 fails
+closed for it) (the audit did not read those changes; a fresh review covers them). Only units that
+reviewed a path (`covered`, `candidate`) count it as reviewed. The record's `security_sensitive`
+flag and S5 evidence must be the ones committed at the branch tip, read at the record's own path (a
+record that is a symbolic link is refused; the flag is `true` or `false`): commit the record, then
+verify. The legacy names `S5_ARCH_SEC_COMP` and `S5_REVIEW_SECURITY` run no security review and are
+refused on a record that has `S5_ARCH_SEC_COMP_REVIEW`. When the full file is present on the machine
+running the check, it must be untracked (outside the repository or ignored), pass its validator,
+match the digest and agree with the summary; when it is absent, the check warns that it did not
+compare them.
 
 The fresh `/cu:arch-review` (Phase 4.7) still runs; the audit's records join its findings in one
 findings table with a `Source` column (`fresh`, `audit`, `author`). Critical and High findings are
@@ -758,6 +777,21 @@ default branch, never from the branch under review, so a story cannot edit the l
 A project with no list there fails S5 for every story, security-sensitive or not (TD-210): the error
 names the starter list, `skills/framework-authoring/resources/trust-boundary-paths.starter.json`, to
 copy there, tailor and commit to the default branch. There is no waiver.
+
+A list whose paths equal the starter's passes with a warning to tailor it. In the framework's own
+repository, where the default branch carries the gate (`kits/core/tools/`), every S5 verify also
+runs the default branch's copy of the gate in a child process, and both must pass (TD-216). ADR-055
+records what that leaves open: the call lives in the branch's own copy. S5 judges the checked-out
+commit: verify it on the story branch, while it exists, as a record whose `feature_branch` is not
+HEAD fails. A story whose evidence rules contradict the default branch's cannot satisfy both copies:
+this is the one sanctioned S5 bypass (`force`), approved by the maintainer, whose reason names the
+contradiction and quotes the branch copy's passing `verify` output (only the default-branch gate's
+errors remain); never remove the call. The default branch's copy runs only once the branch copy
+passes, so its errors appear after the branch's own are fixed. An S5 `verify` whose warnings include
+`default-branch gate not run` was run with `COPPER_S5_BASELINE=1` set by its caller: it is not S5
+evidence; verify again without it. The list also names the dependency manifests (`pyproject.toml`,
+`uv.lock`, `package.json`, `package-lock.json`), because the gate runs in an interpreter built from
+them: a story that changes them states its boundary line.
 
 **Execution safety**: the pipeline never runs target code without the sandbox controls the skill
 lists; without them, the review stays source-only and says so (findings it could not reproduce are
@@ -946,7 +980,8 @@ Return a single Markdown report with:
 - Hard gates at S4-S7 require user disposition before advancement
 - Stage-end evidence presentation at ALL stages (acknowledgement for S0-S3/S8-S10, full gate for
   S4-S7)
-- Evidence verification failures at ANY stage cannot be bypassed with `force` (Phase 4.9)
+- Evidence verification failures at ANY stage cannot be bypassed with `force` (Phase 4.9), except
+  the S5 evidence-rule contradiction (Security review)
 - No stage may be marked `completed` without disk-level verification of its evidence artefacts
 
 ---

@@ -47,4 +47,4 @@ Proactively load Use the `gd-development:dependency-manager` skill. when the tas
 
 - Skill: `gd-development:dependency-manager` (owns the methodologies, the risk scoring, and the safety
   rules)
-- Related command: /gd-development:dependency-manager
+- Related command: /gd-development:dependency-manager-session

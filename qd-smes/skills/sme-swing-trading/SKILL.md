@@ -154,8 +154,8 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-trading` (trading psychology), `qd-masters:master-economist` (market context),
-`qd-smes:sme-ai-trading-assistant` (system development), `qd-coaches:coach-financial` (portfolio allocation),
+Complementary: `qd-coach-trading` (trading psychology), `qd-master-economist` (market context),
+`qd-smes:sme-ai-trading-assistant` (system development), `qd-coach-financial` (portfolio allocation),
 `qd-smes:sme-risk-management` (risk frameworks). Specialists: `qd-smes:sme-day-trading` (intraday context),
 `qd-smes:sme-long-term-investing` (bigger picture), `qd-smes:sme-options-trading` (hedging positions),
-`qd-smes:sme-analytics` (performance analysis), `qd-masters:master-strategist` (strategic planning).
+`qd-smes:sme-analytics` (performance analysis), `qd-master-strategist` (strategic planning).

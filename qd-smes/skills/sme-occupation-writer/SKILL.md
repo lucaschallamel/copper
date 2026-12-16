@@ -119,7 +119,7 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-smes:sme-documentation` (detailed documentation practices), `qd-coaches:coach-communications`
+Complementary: `qd-smes:sme-documentation` (detailed documentation practices), `qd-coach-communications`
 (effective communication strategies), `qd-smes:sme-ai-expert` (AI system capabilities and limitations).
 Specialists: `qd-smes:sme-psychology` (human behaviour modelling), `qd-coach-training` (instructional
 design principles), `qd-sme-domain-expert` (specific field expertise).

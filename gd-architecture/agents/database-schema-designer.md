@@ -47,4 +47,4 @@ Proactively load Use the `gd-architecture:database-schema-designer` skill. when 
 ## Cross-References
 
 - Skill: `gd-architecture:database-schema-designer` (owns the methodologies, patterns, and KPIs)
-- Related command: /gd-architecture:database-schema-designer
+- Related command: /gd-architecture:database-schema-designer-session

@@ -86,9 +86,9 @@ code examples, architecture diagrams, and runbooks.
 ## Related Capabilities
 
 Complementary: `qd-smes:sme-cloud-architect` (infrastructure design), `qd-smes:sme-software-engineer`
-(application integration), `qd-smes:sme-security` (DevSecOps practices), `qd-coaches:coach-quality-assurance`
+(application integration), `qd-smes:sme-security` (DevSecOps practices), `qd-coach-quality-assurance`
 (quality in deployment pipelines). Specialists: `qd-smes:sme-sre` (reliability engineering),
-`qd-sme-platform-engineer` (developer platforms), `qd-coaches:coach-agile` (DevOps culture).
+`qd-sme-platform-engineer` (developer platforms), `qd-coach-agile` (DevOps culture).
 
 ## Context
 

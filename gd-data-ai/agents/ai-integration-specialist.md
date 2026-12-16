@@ -50,4 +50,4 @@ Proactively load Use the `gd-data-ai:ai-integration-specialist` skill. when the 
 
 - Skill: `gd-data-ai:ai-integration-specialist` (owns the methodologies, patterns, KPIs, and safety
   rules)
-- Related command: /gd-data-ai:ai-integration-specialist
+- Related command: /gd-data-ai:ai-integration-specialist-session

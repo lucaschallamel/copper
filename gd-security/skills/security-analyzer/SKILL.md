@@ -1,8 +1,10 @@
 ---
 name: security-analyzer
-description: Application-security knowledge , OWASP Top 10, STRIDE threat modelling, NIST CSF, secure-code review, authentication and crypto auditing, and compliance validation (SOC2, ISO 27001, PCI-DSS, GDPR, HIPAA). Use when running a security audit, finding vulnerabilities, reviewing code for security, or validating compliance. Its review method is the core `cu:security-audit` skill.
-version: 2.0.0
-last_updated: '2026-11-08'
+description: 'Security review that reports each finding with a CVSS score, its business impact and the trust boundary it crosses, blocks release on critical findings, and covers OWASP Top 10, STRIDE and compliance (SOC2, ISO 27001, PCI-DSS, GDPR). Use whenever asked to check code, an endpoint or a design for security, or before shipping anything that handles credentials or personal data. Its review method is the core `cu:security-audit` skill.
+
+  '
+version: 2.0.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 ---
 
@@ -135,6 +137,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-framework:security-architect`, `gd-development:code-reviewer`, `gd-quality:test-suite-generator`,
-`gd-architecture:system-architect`. Workflow: Security Review -> Vulnerability Analysis -> Remediation; Threat
+Complementary: `gd-security-architect`, `gd-code-reviewer`, `gd-test-suite-generator`,
+`gd-system-architect`. Workflow: Security Review -> Vulnerability Analysis -> Remediation; Threat
 Modelling -> Security Testing -> Deployment.

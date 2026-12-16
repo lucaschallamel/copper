@@ -12,5 +12,5 @@
   "description": "GENDEV security-analysis as an agent + skill + command triple; the review method is core security-audit.",
   "license": "MIT",
   "name": "gd-security",
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

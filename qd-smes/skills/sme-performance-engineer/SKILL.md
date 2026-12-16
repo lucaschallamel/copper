@@ -184,6 +184,6 @@ Use this capability when you need expertise in:
 Complementary: `qd-smes:sme-software-engineer` (code performance optimisation), `qd-smes:sme-devops`
 (infrastructure performance optimisation), `qd-smes:sme-cloud-architect` (cloud performance
 optimisation), `qd-smes:sme-data-engineer` (data processing performance). Specialists:
-`qd-coaches:coach-quality-assurance` (performance testing and validation), `qd-smes:sme-analytics` (performance
+`qd-coach-quality-assurance` (performance testing and validation), `qd-smes:sme-analytics` (performance
 analytics and monitoring), `qd-smes:sme-ux` (user experience performance impact), `qd-smes:sme-security`
 (security performance trade-offs).

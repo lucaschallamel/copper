@@ -47,4 +47,4 @@ Proactively load Use the `gd-devops:resource-monitor` skill. when the task menti
 ## Cross-References
 
 - Skill: `gd-devops:resource-monitor` (owns the methodologies, methods, and safety rules)
-- Related command: /gd-devops:resource-monitor
+- Related command: /gd-devops:resource-monitor-session

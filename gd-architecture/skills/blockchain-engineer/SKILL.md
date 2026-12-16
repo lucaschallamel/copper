@@ -132,6 +132,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-security:security-analyzer`, `gd-architecture:api-designer`, `gd-architecture:database-schema-designer`,
+Complementary: `gd-security-analyzer`, `gd-architecture:api-designer`, `gd-architecture:database-schema-designer`,
 `gd-architecture:system-architect`. Workflow: Protocol Design -> Smart Contract Development -> Security Audit ->
 Deployment; Cross-Chain Bridge -> Security Review -> Multi-Chain Deployment.

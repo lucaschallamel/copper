@@ -120,7 +120,7 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-smes:sme-devops` (DevSecOps implementation), `qd-coaches:coach-cto` (security leadership
+Complementary: `qd-smes:sme-devops` (DevSecOps implementation), `qd-coach-cto` (security leadership
 alignment), `qd-smes:sme-cloud-architect` (cloud security architecture), `qd-smes:sme-ml-engineer` (ML
 security and adversarial defence), `qd-smes:sme-data-engineer` (data security and privacy). Specialists:
 `qd-smes:sme-legal-tech` (privacy and compliance), `qd-smes:sme-network-admin` (network security),

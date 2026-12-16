@@ -1,8 +1,10 @@
 ---
 name: system-architect
-description: Distributed-systems architecture knowledge , DDD, C4, cloud-native and microservices patterns, scalability and performance engineering, enterprise integration, and ADR practice. Use when designing new systems, refactoring monoliths, selecting a technology stack, or solving scalability challenges.
-version: 1.0.0
-last_updated: '2026-06-14'
+description: 'Architecture review procedure with house checks a general answer skips: quantified SLOs (p95, availability), the CAP trade-off named per service, C4 diagrams and an ADR per decision, plus migration safety rules (strangler fig, rollback). Use before proposing or reviewing any system design, monolith split, microservice migration, technology choice or scaling plan.
+
+  '
+version: 1.0.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 ---
 
@@ -133,6 +135,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-architecture:data-architect`, `gd-framework:security-architect`, `gd-architecture:api-designer`,
-`gd-development:performance-optimizer`. Workflow: Architecture Design -> Security Review -> Implementation;
+Complementary: `gd-architecture:data-architect`, `gd-security-architect`, `gd-architecture:api-designer`,
+`gd-performance-optimizer`. Workflow: Architecture Design -> Security Review -> Implementation;
 System Design -> Data Architecture -> API Design.

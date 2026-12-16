@@ -98,10 +98,10 @@ through visual thinking, prototypes, and storytelling.
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-innovation` (strategic innovation leadership), `qd-smes:sme-ux` (user experience
-design execution), `qd-smes:sme-product-manager` (product strategy alignment), `qd-coaches:coach-team` (team
+Complementary: `qd-coach-innovation` (strategic innovation leadership), `qd-smes:sme-ux` (user experience
+design execution), `qd-smes:sme-product-manager` (product strategy alignment), `qd-coach-team` (team
 collaboration dynamics). Specialists: `qd-coach-creativity` (individual creative development),
-`qd-smes:sme-psychology` (behavioural insights), `qd-masters:master-systems-thinking` (systems-level design
+`qd-smes:sme-psychology` (behavioural insights), `qd-master-systems-thinking` (systems-level design
 thinking), `qd-smes:sme-customer-success` (user feedback integration), `qd-smes:sme-marketing` (market
 validation and positioning).
 

@@ -47,4 +47,4 @@ Proactively load Use the `gd-architecture:system-architect` skill. when the task
 ## Cross-References
 
 - Skill: `gd-architecture:system-architect` (owns the methodologies, patterns, KPIs, and safety rules)
-- Related command: /gd-architecture:system-architect
+- Related command: /gd-architecture:system-architect-session

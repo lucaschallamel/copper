@@ -132,5 +132,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `gd-devops:deployment-ops-manager`, `gd-devops:cicd-builder`, `gd-devops:iac-automation-engineer`,
-`gd-architecture:system-architect`. Workflow: Usage Tracking -> Pattern Analysis -> Optimisation Recommendation;
+`gd-system-architect`. Workflow: Usage Tracking -> Pattern Analysis -> Optimisation Recommendation;
 Cost Monitoring -> Budget Planning -> Efficiency Improvement.

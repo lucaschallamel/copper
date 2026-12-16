@@ -135,5 +135,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `gd-devops:cicd-builder`, `gd-devops:deployment-ops-manager`, `gd-devops:resource-monitor`,
-`gd-architecture:system-architect`, `gd-security:security-analyzer`. Workflow: Architecture -> IaC Development -> Testing
+`gd-system-architect`, `gd-security-analyzer`. Workflow: Architecture -> IaC Development -> Testing
 -> GitOps Deployment -> Cost Optimisation.

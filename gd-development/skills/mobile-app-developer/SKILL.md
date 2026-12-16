@@ -136,6 +136,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-development:interface-designer`, `gd-development:performance-optimizer`, `gd-security:security-analyzer`,
-`gd-architecture:system-architect`. Workflow: Design -> Mobile Dev -> Testing -> Deployment; API Design -> Mobile
+Complementary: `gd-development:interface-designer`, `gd-development:performance-optimizer`, `gd-security-analyzer`,
+`gd-system-architect`. Workflow: Design -> Mobile Dev -> Testing -> Deployment; API Design -> Mobile
 Integration -> Store Release.

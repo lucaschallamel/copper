@@ -95,5 +95,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-leadership` (change-leadership capabilities), `qd-coaches:coach-team` (teams during
-transition), `qd-smes:sme-hr` (people practices). Specialists: `qd-coaches:coach-executive` (individual coaching
+transition), `qd-sme-hr` (people practices). Specialists: `qd-coaches:coach-executive` (individual coaching
 for key leaders), `qd-coaches:coach-agile` (agile transformation methodologies).

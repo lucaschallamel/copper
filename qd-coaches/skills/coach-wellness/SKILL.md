@@ -86,6 +86,6 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-performance` (peak-performance integration), `qd-coaches:coach-life` (life purpose
-and meaning), `qd-coaches:coach-naturopathy` (natural-medicine approaches). Specialists: `qd-smes:sme-nutrition`
-(advanced nutrition protocols), `qd-smes:sme-sleep` (sleep optimisation), `qd-coaches:coach-fitness` (exercise
+and meaning), `qd-coaches:coach-naturopathy` (natural-medicine approaches). Specialists: `qd-sme-nutrition`
+(advanced nutrition protocols), `qd-sme-sleep` (sleep optimisation), `qd-coaches:coach-fitness` (exercise
 programming), `qd-coaches:coach-meditation` (mindfulness and stress reduction).

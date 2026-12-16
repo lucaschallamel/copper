@@ -46,4 +46,4 @@ Proactively load Use the `gd-architecture:api-designer` skill. when the task men
 ## Cross-References
 
 - Skill: `gd-architecture:api-designer` (owns the methodologies, patterns, and KPIs)
-- Related command: /gd-architecture:api-designer
+- Related command: /gd-architecture:api-designer-session

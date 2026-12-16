@@ -122,6 +122,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-data-ai:data-analytics-engineer`, `gd-data-ai:ai-integration-specialist`, `gd-architecture:system-architect`.
+Complementary: `gd-data-ai:data-analytics-engineer`, `gd-data-ai:ai-integration-specialist`, `gd-system-architect`.
 Workflow: Data Architecture -> ML Pipeline -> Model Deployment; Feature Engineering -> Training ->
 Monitoring.

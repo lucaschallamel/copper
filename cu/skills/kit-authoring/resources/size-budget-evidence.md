@@ -91,10 +91,10 @@ table is documentation about the kit, not part of its manifest.
 
 | Capability , the thing an agent needs to know                       | Owning skill                |
 | ------------------------------------------------------------------- | --------------------------- |
-| Is this requirement well-formed, unambiguous, verifiable?           | `gd-quality:requirements-validator` |
-| What quality strategy and gates should this project run?            | `gd-quality:qa-coordinator`         |
-| How do I write the tests themselves , pyramid, TDD/BDD, frameworks? | `gd-quality:test-suite-generator`   |
-| Has the business validated this against real process and personas?  | `gd-quality:uat-coordinator`        |
+| Is this requirement well-formed, unambiguous, verifiable?           | `gd-requirements-validator` |
+| What quality strategy and gates should this project run?            | `gd-qa-coordinator`         |
+| How do I write the tests themselves , pyramid, TDD/BDD, frameworks? | `gd-test-suite-generator`   |
+| Has the business validated this against real process and personas?  | `gd-uat-coordinator`        |
 
 **Applying the behavioural test** , for each row, name the single skill that must load. If two
 answers are defensible, the partition is wrong:

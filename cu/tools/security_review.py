@@ -41,6 +41,7 @@ DIGEST = "Findings digest:"
 FINDINGS = "Findings JSON:"
 LEDGER = "Coverage ledger:"
 SOURCE_REF = "Audit source ref:"
+CHANGED_AFTER = "Changed after audit:"
 NO_BOUNDARY = "no trust boundary touched:"
 TOUCHED = "trust boundary touched, not security-sensitive:"
 PATH_LIST = "trust-boundary-paths.json"
@@ -83,12 +84,16 @@ class Git:
     def base(self) -> str:
         """origin/HEAD, else origin/main, else main (a stale local main lags)."""
         if self._base is None:
-            head = self.run("symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+            # Full ref names: a bare `origin/main` or `main` resolves to a tag of
+            # that name first, so a pushed tag could stand in (TD-216 S5 audit).
+            head = self.run("symbolic-ref", "-q", "refs/remotes/origin/HEAD")
             remote = self.run("rev-parse", "--verify", "-q", "refs/remotes/origin/main")
             if head.returncode == 0 and head.stdout.strip():
                 self._base = head.stdout.strip()
+            elif remote.returncode == 0:
+                self._base = "refs/remotes/origin/main"
             else:
-                self._base = "origin/main" if remote.returncode == 0 else "main"
+                self._base = "refs/heads/main"
         return self._base
 
     def tip(self) -> str:
@@ -121,6 +126,36 @@ class Git:
             raise RuntimeError(f"git cannot resolve {self.base()}: cannot read {rel}")
         return None
 
+    def committed_problem(self, rel: str, data: bytes) -> str | None:
+        """Why `data` is not `rel` as committed at the tip (TD-216 AC2), or None.
+
+        `./` reads `rel` from `root`, not the repository's top, so a project in a
+        subfolder of its repository is judged too (S4 #4). The blob is compared
+        unfiltered: with `core.autocrlf` the working copy never matches and S5 fails
+        closed, as it already does on Windows (no `O_NOFOLLOW`).
+        """
+        proc = subprocess.run(
+            ["git", "-C", str(self.root), "show", f"{self.tip()}:./{rel}"],
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            if self.run("rev-parse", "--verify", "-q", self.tip()).returncode != 0:
+                raise RuntimeError(
+                    f"git cannot resolve {self.tip()}: cannot read {rel}"
+                )
+            return f"not committed at {self.tip()}: commit it, S5 judges the tip"
+        if proc.stdout != data:
+            return f"differs from the copy committed at {self.tip()}: commit it"
+        return None
+
+    def changed_since(self, ref: str) -> list[str]:
+        """Paths changed from `ref` to the tip (`-z`, `--no-renames`, as `changed`)."""
+        proc = self.run("diff", "--name-only", "-z", "--no-renames", ref, self.tip())
+        if proc.returncode != 0:
+            raise RuntimeError(f"git diff {ref} {self.tip()} failed")
+        return [p for p in proc.stdout.split("\0") if p]
+
     def is_story_commit(self, sha: str) -> bool:
         """On the story branch and not already on the default branch."""
         on_tip = self.run("merge-base", "--is-ancestor", sha, self.tip())
@@ -149,12 +184,34 @@ def problems(
         return [problem], []
     if globs is None:  # TD-210: no list, no path check, so no pass for any record
         return [_no_list(skill_dir, git, f"{pipeline_dir}/{PATH_LIST}")], []
-    if surface.get("security_sensitive") is True:
+    sensitive = surface.get("security_sensitive")
+    if sensitive is not None and not isinstance(sensitive, bool):  # S5 review 5 #3
+        return [
+            f"change_surface.security_sensitive is {sensitive!r}: true or false"
+        ], []
+    if sensitive is True:
         audit = Audit(
             root, f"{pipeline_dir}/artifacts", skill_dir, story_id, git, globs
         )
-        return _audit_problems(audit, lines)
-    return _boundary_problems(globs, lines, git)
+        errors, warnings = _audit_problems(audit, lines)
+    else:
+        errors, warnings = _boundary_problems(globs, lines, git)
+    return errors, warnings + _starter_warning(skill_dir, globs)
+
+
+def _starter_warning(skill_dir: Path, globs: list[str]) -> list[str]:
+    """A list still equal to the shipped starter passes, but says so (TD-216 AC4)."""
+    starter = skill_dir.parent / STARTER
+    try:
+        paths = json.loads(_read_bytes(starter).decode("utf-8")).get("paths")
+    except (OSError, ValueError, AttributeError):
+        return []  # the starter is advisory: absent or unreadable, nothing to compare
+    if not isinstance(paths, list) or set(paths) != set(globs):
+        return []
+    return [
+        f"advice: the trust-boundary list's paths equal the starter list {starter};"
+        " tailor it to the paths that cross a trust boundary in this repository"
+    ]
 
 
 def _no_list(skill_dir: Path, git: Git, rel: str) -> str:
@@ -223,10 +280,11 @@ def _audit_problems(audit: Audit, lines: list[str]) -> Problems:
             )
             continue
         path, problem = _contained(audit, value)
-        problem = problem or check(audit, path)
+        problem = problem or _committed(audit, value, path) or check(audit, path)
         if problem:
             errors.append(f"{prefix} {value}: {problem}")
-    errors += _ref_problems(audit, lines)
+    ref_errors = _ref_problems(audit, lines)
+    errors += ref_errors or _after_audit_problems(audit, lines)
     digest = _value(lines, DIGEST)
     if not digest or not _SHA256.fullmatch(digest):
         errors.append(
@@ -255,6 +313,21 @@ def _contained(audit: Audit, value: str) -> tuple[Path, str | None]:
     if not path.is_file():
         return path, "not found"
     return path, None
+
+
+def _committed(audit: Audit, value: str, path: Path) -> str | None:
+    """The working copy is the one committed at the tip (TD-216 AC2).
+
+    The validators read the file again after this comparison: a local process that
+    swaps it in between is outside the threat model (S4 #5, recorded in ADR-055).
+    """
+    try:
+        data = _read_bytes(path)
+        return audit.git.committed_problem(
+            Path(os.path.normpath(value)).as_posix(), data
+        )
+    except (OSError, ValueError, RuntimeError) as error:
+        return str(error)
 
 
 def _validate(root: Path, script: Path, path: Path) -> str | None:
@@ -304,7 +377,14 @@ def _scope_problem(units: list, audit: Audit) -> str | None:
     """Reviewed paths meet the diff and include every changed boundary path (M2)."""
     # A unit's reviewed_paths already hold every check's paths (the validator
     # refuses a check path missing from them), so the units are enough.
-    reviewed = {p for unit in units for p in unit.get("reviewed_paths") or []}
+    # Only a unit that reviewed its paths counts: a deferred, blocked or out of
+    # scope unit names paths nobody read (TD-216 S5 audit note).
+    reviewed = {
+        p
+        for unit in units
+        if unit.get("status") in COVERING_UNITS
+        for p in unit.get("reviewed_paths") or []
+    }
     try:
         diff = audit.git.changed()
     except RuntimeError as error:
@@ -365,6 +445,33 @@ def _ref_problems(audit: Audit, lines: list[str]) -> list[str]:
     return []
 
 
+def _after_audit_problems(audit: Audit, lines: list[str]) -> list[str]:
+    """A trust-boundary path changed after the audited commit is listed, so the
+    record says what the audit did not read (TD-216 S5: the ref was not bound)."""
+    ref = _value(lines, SOURCE_REF) or ""
+    try:
+        later = audit.git.changed_since(ref)
+    except RuntimeError as error:
+        return [str(error)]
+    listed = set()  # comma-separated exact paths (a path may hold a space)
+    for line in lines:
+        text = line.strip().strip("`'\"").strip()
+        if text.startswith(CHANGED_AFTER):
+            for token in text[len(CHANGED_AFTER) :].split(","):
+                listed.add(token.strip().strip("`'\"").strip())
+    missing = [
+        p
+        for p in later
+        if any(fnmatch.fnmatch(p, g) for g in audit.globs) and p not in listed
+    ]
+    if not missing:
+        return []
+    return [
+        f"trust-boundary paths changed after {SOURCE_REF} {ref[:12]} are not listed"
+        f" in a '{CHANGED_AFTER} <paths>' line: {', '.join(missing[:5])}"
+    ]
+
+
 def _full_findings(audit: Audit, lines: list[str], digest: str) -> Problems:
     """When the full file is here: untracked, valid, matching the digest and summary."""
     value = _value(lines, FINDINGS)
@@ -373,7 +480,8 @@ def _full_findings(audit: Audit, lines: list[str], digest: str) -> Problems:
         path = audit.root / path
     if path is None or not path.is_file():
         return [], [
-            "full findings.json not present here: digest and summary not compared"
+            "not checked: full findings.json not present here: digest and summary"
+            " not compared"
         ]
     resolved = path.resolve()
     if resolved.is_relative_to(audit.root.resolve()) and not audit.git.ignored(

@@ -48,8 +48,25 @@ Based on the work item's domain, conduct a comprehensive review:
 ### Scope Challenge
 
 Challenge the scope with the `cu:grilling` skill: walk the story's design tree one question at a time,
-ask only the genuine grey areas, and write each decision to the story's `## Decisions` section. Its
-summary table feeds the Challenge Log below.
+ask only the genuine grey areas, and write each decision to the story's `## Decisions` section.
+
+- The grilling runs in the agent the user talks to, never in a review sub-agent: a sub-agent cannot
+  put a question to the user. Sub-agents may still look up the facts a question needs.
+- The skill's explicit go confirms the story's scope, not the start of implementation: after it, the
+  kickoff continues with Delivery Planning.
+- Each decision the user answered becomes a Challenge Log entry (below): Aspect `Scope stress-test`,
+  the decision as the Challenge, the answer as the Disposition, Status `resolved`. It counts like
+  any other entry and covers the Scope stress-test area. Stated answers (looked up, default,
+  recorded decision) stay in the summary table and `## Decisions`, never in the Challenge Log, so
+  they cannot fill the profile minimum.
+- When nothing is open, the skill asks no question: its summary table of stated answers is the
+  evidence for this step, and a dated "no open grey areas" line goes in the story's `## Decisions`.
+  The Challenge Log still needs its own Scope stress-test entry (Required Coverage Areas), written
+  by the kickoff: for example, the scope boundary it checked.
+- When no user is reachable (an unattended run), each open question is a Challenge Log entry with
+  Aspect `Scope stress-test` and Status `open`, never an answer assumed; it counts like any other
+  entry. No go is recorded; the kickoff continues to Delivery Planning, and the `open` entries are
+  surfaced to the user before S1 advances (Consumer Contract, step 4).
 
 ### Delivery Planning
 
@@ -201,7 +218,12 @@ Every challenge log MUST cover at minimum:
 
 If the review profile is `hardened`, also cover:
 
-5. **Open question**: At least one question the agent cannot answer alone, surfaced to the user.
+5. **Open question**: At least one question the agent cannot answer alone, surfaced to the user. A
+   grilling question counts, answered or `open` (Scope Challenge): name both areas in its Aspect
+   (`Scope stress-test, Open question`); it stays one entry towards the profile minimum. When the
+   grilling found nothing open, this entry records the "no open grey areas" finding, Status
+   `resolved`, surfaced to the user with the summary table (in an unattended run, the summary table
+   in the kickoff artefact): no question is invented for it.
 
 ### Consumer Contract
 

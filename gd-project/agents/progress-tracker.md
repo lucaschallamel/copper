@@ -49,4 +49,4 @@ Proactively load Use the `gd-project:progress-tracker` skill. when the task ment
 ## Cross-References
 
 - Skill: `gd-project:progress-tracker` (owns the metrics, forecasting models, and KPIs)
-- Related command: /gd-project:progress-tracker
+- Related command: /gd-project:progress-tracker-session

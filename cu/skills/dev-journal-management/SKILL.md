@@ -1,8 +1,8 @@
 ---
 name: dev-journal-management
 description: Create and manage development journal entries capturing session work, decisions, and learnings. Provides the journal template as a skill resource and documents the authoring method for interactive and command-driven workflows. Use when generating dev-journal entries, understanding journal structure, or guiding session-capture workflows.
-version: 1.3.0
-last_updated: '2026-09-10'
+version: 1.4.0
+last_updated: '2026-11-21'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: /cu:dev-journal command | Secondary: any agent capturing session context'
 ---
@@ -79,6 +79,72 @@ uv run python ${CLAUDE_PLUGIN_ROOT}/skills/dev-journal-management/scripts/check-
 
 It skips historical (pre-cutoff) entries by design. This is the skill's self-contained quality suite
 , it travels with the skill to every deployed harness.
+
+### Worked Example
+
+**Request**: "Write the journal for today: we fixed the flaky export test, the cause was a shared
+temp folder."
+
+**Path**: `docs-copper/dev-journal/2026/11/2026-11-21-flaky-export-test.md` (create `2026/11/` if
+absent).
+
+```markdown
+---
+entry_date: 2026-11-21
+author: '<resolved per Frontmatter Resolution>'
+focus_area: 'Test reliability: export suite'
+status: completed
+session_duration: '1.5h'
+tags: [testing, flaky-test, export]
+version: '1.0.0'
+last_updated: '2026-11-21'
+maintained_by: '<resolved>'
+---
+
+## Why (High-Level Context)
+
+Made the export test deterministic. It failed about one run in ten in the parallel suite, blocking
+merges.
+
+## How (The Journey)
+
+### The Initial Problem
+
+`test_export_writes_zip` failed only under `pytest -n auto`, never alone.
+
+### The Investigation
+
+Two workers wrote `/tmp/export.zip`; the loser read a half-written file.
+
+### The Breakthrough
+
+The fixture used a fixed path instead of `tmp_path`.
+
+### Implementation and Refinements
+
+Switched the fixture to `tmp_path`; removed the retry decorator that hid the race.
+
+### Validation and Documentation
+
+50 parallel runs, 0 failures; test README notes the `tmp_path` rule.
+
+## Final State & Next Steps
+
+Suite green. Next: grep the other fixtures for fixed `/tmp` paths.
+```
+
+Then run the self-check (the Self-check section above); it must report the entry as conforming.
+
+### When Something Is Missing or Fails
+
+- **No clear session content** (the user says "journal it" after a short exchange): ask what the
+  session achieved in one sentence rather than inventing a narrative.
+- **The day already has an entry on the same topic**: append a dated section to it, or use a more
+  specific slug; never overwrite an existing journal.
+- **The self-check fails**: it names the missing top-level section or frontmatter field; fix the
+  entry, do not rename the template headings to fit.
+- **The template file is missing** from the deployed tree: stop and report it; do not reconstruct
+  the template from memory, because a reconstruction drifts from the prescribed structure.
 
 ### Frontmatter Resolution
 

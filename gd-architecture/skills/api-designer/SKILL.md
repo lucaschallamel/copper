@@ -118,6 +118,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-architecture:system-architect`, `gd-security:security-analyzer`, `gd-architecture:data-architect`,
+Complementary: `gd-architecture:system-architect`, `gd-security-analyzer`, `gd-architecture:data-architect`,
 `gd-architecture:database-schema-designer`, `gd-architecture:blockchain-engineer`. Workflow: Design -> Security Review ->
 Testing; Architecture -> API Design -> Implementation.

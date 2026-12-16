@@ -96,6 +96,6 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-executive` (general executive coaching), `qd-coaches:coach-leadership` (leadership
-development), `qd-coaches:coach-innovation` (innovation leadership), `qd-smes:sme-cloud-architect` (technical
+development), `qd-coaches:coach-innovation` (innovation leadership), `qd-sme-cloud-architect` (technical
 architecture). Specialists: `qd-coaches:coach-team` (engineering team dynamics), `qd-coaches:coach-agile` (agile at
-scale), `qd-smes:sme-devops` (DevOps transformation).
+scale), `qd-sme-devops` (DevOps transformation).

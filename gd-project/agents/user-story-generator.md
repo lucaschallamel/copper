@@ -45,4 +45,4 @@ Proactively load Use the `gd-project:user-story-generator` skill. when the task 
 ## Cross-References
 
 - Skill: `gd-project:user-story-generator` (owns the methodologies, frameworks, and KPIs)
-- Related command: /gd-project:user-story-generator
+- Related command: /gd-project:user-story-generator-session

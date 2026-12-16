@@ -47,4 +47,4 @@ Proactively load Use the `gd-project:risk-manager` skill. when the task mentions
 ## Cross-References
 
 - Skill: `gd-project:risk-manager` (owns the methodologies, frameworks, and KPIs)
-- Related command: /gd-project:risk-manager
+- Related command: /gd-project:risk-manager-session

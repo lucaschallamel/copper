@@ -96,6 +96,6 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-wellness` (holistic health integration), `qd-coaches:coach-performance` (mental
-performance), `qd-coaches:coach-naturopathy` (natural health support), `qd-smes:sme-nutrition` (fuel for
-performance). Specialists: `qd-coaches:coach-life` (fitness-life balance), `qd-smes:sme-sleep` (recovery
+performance), `qd-coaches:coach-naturopathy` (natural health support), `qd-sme-nutrition` (fuel for
+performance). Specialists: `qd-coaches:coach-life` (fitness-life balance), `qd-sme-sleep` (recovery
 optimisation).

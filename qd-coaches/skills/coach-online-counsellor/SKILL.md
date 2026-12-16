@@ -86,5 +86,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-life` (mental health with life goals), `qd-coaches:coach-corporate` (organisational
-stressors), `qd-smes:sme-psychiatry` (medication management coordination). Specialists:
-`qd-smes:sme-neuroscience` (brain-based interventions), `qd-coaches:coach-meditation` (mindfulness practice).
+stressors), `qd-sme-psychiatry` (medication management coordination). Specialists:
+`qd-sme-neuroscience` (brain-based interventions), `qd-coaches:coach-meditation` (mindfulness practice).

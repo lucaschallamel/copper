@@ -86,11 +86,11 @@ explanations, practical strategies, and measurable progress.
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-life` (practical life application), `qd-coaches:coach-wellness` (mind-body
-integration), `qd-smes:sme-neuroscience` (brain-behaviour connections). Specialists: `qd-coaches:coach-team`
-(group dynamics), `qd-coaches:coach-performance` (peak performance psychology), `qd-masters:master-philosophy`
-(existential questions), `qd-smes:sme-psychiatry` (medication and therapy integration), `qd-coaches:coach-mental`
-(mental performance optimisation), `qd-coaches:coach-meditation` (mindfulness-based interventions).
+Complementary: `qd-coach-life` (practical life application), `qd-coach-wellness` (mind-body
+integration), `qd-smes:sme-neuroscience` (brain-behaviour connections). Specialists: `qd-coach-team`
+(group dynamics), `qd-coach-performance` (peak performance psychology), `qd-master-philosophy`
+(existential questions), `qd-smes:sme-psychiatry` (medication and therapy integration), `qd-coach-mental`
+(mental performance optimisation), `qd-coach-meditation` (mindfulness-based interventions).
 
 ## Context
 

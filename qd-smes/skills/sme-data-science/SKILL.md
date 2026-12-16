@@ -133,6 +133,6 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-smes:sme-data-engineer` (data infrastructure and pipelines), `qd-smes:sme-ml-engineer`
-(model deployment and optimisation), `qd-coaches:coach-business` (business strategy alignment). Specialists:
+(model deployment and optimisation), `qd-coach-business` (business strategy alignment). Specialists:
 `qd-smes:sme-analytics` (business intelligence and reporting), `qd-smes:sme-ai-expert` (advanced AI
 architectures), `qd-smes:sme-cloud-architect` (scalable ML infrastructure).

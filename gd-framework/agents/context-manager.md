@@ -46,4 +46,4 @@ Proactively load Use the `gd-framework:context-manager` skill. when the task men
 ## Cross-References
 
 - Skill: `gd-framework:context-manager` (owns the methodologies, patterns, KPIs, and safety rules)
-- Related command: /gd-framework:context-manager
+- Related command: /gd-framework:context-manager-session

@@ -48,4 +48,4 @@ Proactively load Use the `gd-architecture:blockchain-engineer` skill. when the t
 ## Cross-References
 
 - Skill: `gd-architecture:blockchain-engineer` (owns the methodologies, patterns, and safety rules)
-- Related command: /gd-architecture:blockchain-engineer
+- Related command: /gd-architecture:blockchain-engineer-session

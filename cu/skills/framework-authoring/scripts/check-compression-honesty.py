@@ -42,6 +42,24 @@ and the corpus net backs that credit as it backs any relocation. The comparison
 point is `git merge-base <base> HEAD`, so a rule merged to the base after the
 branch point is not this change's to answer for.
 
+A STRENGTHENING is not a loss (TD-198): within one file, a lost SHOULD is paid by
+a MUST the same file gained, and a lost SHOULD NOT by a gained MUST NOT or NEVER,
+each gained token spent once. A weakening (MUST -> SHOULD) still fails. Residual
+(documented): dropping a SHOULD while adding an unrelated MUST in the same file
+also passes; that is the in-place-softening class above, and Axis A is the
+backstop. The credit never crosses files: a gained token spent on it is debited
+from that file's relocation-pool gain, so it cannot also pay for a deleted or
+relocated directive, and the corpus net counts the strengthened file as if the
+weak token were still there (TD-198 S4). A two-word directive split by a single
+line wrap (`SHOULD` / `NOT`) is read as one token. Residuals (documented, S4):
+the wrap joint also crosses a Markdown block edge (a plain line then a `> NOT`
+quote line, nested quote depths), read alike on both sides, so it moves a count
+only when the edit changes the structure, inside the token-count residual; and a
+governed file renamed into the corpus scope from outside it counts in the net's
+"now" total but not its base total (pre-existing, not TD-198's). Every in-place
+credit is printed as a NOTE line, on PASS as on FAIL, so the Axis A review sees
+each sentence it must confirm was raised and not replaced (TD-198 S5).
+
 Usage:
     python3 check-compression-honesty.py <rule-file> [<rule-file> ...]
     python3 check-compression-honesty.py --base <git-ref> <rule-file> ...
@@ -61,7 +79,17 @@ from collections import Counter
 from pathlib import Path
 
 # Directive tokens (word-boundary, case-sensitive uppercase).
-DIRECTIVE = re.compile(r"\b(MUST NOT|MUST|SHOULD NOT|SHOULD|NEVER|SHALL|REQUIRED)\b")
+# A two-word token is joined by one space or by a single line wrap (Prettier
+# proseWrap), list-indented or inside a blockquote (`> `), so a wrap cannot turn
+# SHOULD NOT into SHOULD (TD-198 S4); a blank line or a code span between the
+# words does not join them. extract() normalises the joint to one space.
+_JOINT = r"(?: |[ \t]*\n[ \t]*(?:>[ \t]*)*)"
+DIRECTIVE = re.compile(
+    rf"\b(MUST{_JOINT}NOT|MUST|SHOULD{_JOINT}NOT|SHOULD|NEVER|SHALL|REQUIRED)\b"
+)
+
+# A weak directive and the stronger tokens that may replace it in place (TD-198).
+STRONGER = {"SHOULD": ("MUST",), "SHOULD NOT": ("MUST NOT", "NEVER")}
 
 # Governing numeric threshold: a number bound to a RECOGNISED threshold UNIT.
 # Written in the corpus in several shapes, all normalised to a canonical (num,
@@ -118,9 +146,12 @@ RESOURCE_REF = re.compile(
 )
 
 
-def _prose(text: str) -> str:
+def _prose(text: str, code: str = "") -> str:
     """Return the file's prose , frontmatter, fenced code, and inline-code spans
-    removed (so a threshold inside a code example is not extracted)."""
+    removed (so a threshold inside a code example is not extracted). Each span
+    becomes `code`, empty by default; directives pass a non-space sentinel, so a
+    span never joins the words around it, at a line end or glued to a word
+    with no space (TD-198 S4)."""
     lines = text.splitlines()
     out: list[str] = []
     in_fm = False
@@ -146,7 +177,7 @@ def _prose(text: str) -> str:
         if marker is not None:
             fence = marker
             continue
-        out.append(INLINE_CODE.sub("", line))
+        out.append(INLINE_CODE.sub(code, line))
     return "\n".join(out)
 
 
@@ -177,7 +208,10 @@ def extract(text: str) -> tuple[Counter, set]:
       threshold is found via the newly-referenced resource union, C1).
     """
     prose = _prose(text)
-    directives: Counter = Counter(DIRECTIVE.findall(prose))
+    directives: Counter = Counter(
+        " ".join(re.findall("[A-Z]+", t))
+        for t in DIRECTIVE.findall(_prose(text, "\x00"))
+    )
     thresholds: set = set()
     for m in THRESHOLD_NUM_UNIT.finditer(prose):
         # group 2 = '%' (tight) or group 3 = a word-unit (possibly with an
@@ -367,6 +401,11 @@ class HomePool:
         self.moved_out: set[str] = set()
         self.left: dict[Path, Counter] = {}
         self.paid: Counter = Counter()
+        # In-place strengthenings (TD-198 S4): weak tokens paid, strong tokens spent.
+        self.weak_paid: Counter = Counter()
+        self.strong_spent: Counter = Counter()
+        # Each in-place credit, printed for the Axis A reviewer (TD-198 S5).
+        self.notes: list[str] = []
 
     def _origin(self, rel: str) -> str | None:
         """The text a home's directives are measured against.
@@ -386,6 +425,7 @@ class HomePool:
         return git_show(self.base, source)
 
     def gain(self, home: Path) -> Counter:
+        home = home.resolve()  # one key per file, however it was named
         if home not in self.left:
             after = extract(home.read_text(encoding="utf-8"))[0]
             origin = self._origin(_rel(home, self.root))
@@ -393,6 +433,17 @@ class HomePool:
                 after -= extract(origin)[0]
             self.left[home] = after
         return self.left[home]
+
+    def debit(self, path: Path, paid: Counter, spent: Counter, in_corpus: bool) -> None:
+        """Take tokens a file spent on its own in-place strengthening out of its
+        gain, so the same gained token cannot pay a second time, and record the
+        conversion for the corpus net when the net counts that file (TD-198 S4)."""
+        if in_corpus:
+            self.weak_paid += paid
+            self.strong_spent += spent
+        pool = self.gain(path)
+        for token, n in spent.items():
+            pool[token] = max(pool[token] - n, 0)
 
     def spend(self, homes: list[Path], token: str, need: int) -> int:
         """Draw up to `need` of `token` from `homes`; return what stays unpaid."""
@@ -407,12 +458,26 @@ class HomePool:
         return need
 
 
+def _strengthened(deficit: Counter, gained: Counter) -> tuple[Counter, Counter]:
+    """Pay each lost weak directive from the stronger tokens the same file gained
+    (STRONGER), each gained token spent once. Returns (paid by weak token, spent
+    by strong token)."""
+    paid, spent = Counter(), Counter()
+    for weak, strong in STRONGER.items():
+        for token in strong:
+            take = min(deficit[weak] - paid[weak], gained[token] - spent[token])
+            paid[weak] += take
+            spent[token] += take
+    return +paid, +spent
+
+
 def check_file(
     path: Path,
     base: str,
     root: Path,
     now_tracked: set[str] | None = None,
     before_rel: str | None = None,
+    pool: HomePool | None = None,
 ) -> tuple[list[str], Counter, list[Path], str]:
     """Threshold errors now; the directive deficit and the newly referenced homes
     for main() to settle against the shared pool once every file is read. A renamed
@@ -456,7 +521,21 @@ def check_file(
         f"{t} {before_dir[t]} in {base} -> {after_dir[t]} after"
         for t in sorted(deficit)
     )
-    return errors, deficit, homes, summary
+    paid, spent = _strengthened(deficit, after_dir - before_dir)
+    if pool is not None and spent:
+        rel, scope = _rel(path, root), _corpus_scope(root)
+        in_corpus = (
+            rel.endswith(".md")
+            and (scope == "." or rel.startswith(scope + "/"))
+            and (now_tracked is None or rel in now_tracked)
+        )
+        pool.debit(path, paid, spent, in_corpus)
+    if paid:
+        credit = ", ".join(f"{n}x {t}" for t, n in sorted(paid.items()))
+        summary += "; strengthened in place: " + credit
+        if pool is not None:
+            pool.notes.append(f"{_rel(path, root)}: {credit} paid by a stronger token")
+    return errors, deficit - paid, homes, summary
 
 
 def check_deleted(
@@ -564,7 +643,7 @@ def main(argv: list[str]) -> int:
     landing = [root / rel for rel in sorted(present) if (root / rel).is_file()]
     for rel, p in sorted(targets.items()):
         errors, deficit, homes, summary = check_file(
-            p, base, root, now_tracked, present.get(rel)
+            p, base, root, now_tracked, present.get(rel), pool
         )
         all_errors.extend(errors)
         landing += [h for h in homes if h not in landing]
@@ -586,15 +665,21 @@ def main(argv: list[str]) -> int:
             print(f"FAIL: {exc}")
             return 2
         for token in sorted(pool.paid):
-            lost = before[token] - now[token] - unpaid[token]
+            # A strengthened file counts as unchanged: its spent strong tokens
+            # cannot back a relocation, its paid weak tokens are no loss (TD-198 S4).
+            shift = pool.weak_paid[token] - pool.strong_spent[token]
+            lost = before[token] - (now[token] + shift) - unpaid[token]
             if lost > 0:
+                held = f", {now[token] + shift} with strengthening undone" * bool(shift)
                 all_errors.append(
                     f"corpus ({_corpus_scope(root)}): {lost}x '{token}' gone overall "
-                    f"({before[token]} in {base} -> {now[token]} now), yet "
+                    f"({before[token]} in {base} -> {now[token]} now{held}), yet "
                     f"{pool.paid[token]} were credited as moved: "
                     "the credit is not backed"
                 )
 
+    for note in pool.notes:
+        print(f"NOTE (Axis A: confirm the same rule was raised): {note}")
     if all_errors:
         print("FAIL: compression weakened a spec (Axis B):")
         for e in all_errors:

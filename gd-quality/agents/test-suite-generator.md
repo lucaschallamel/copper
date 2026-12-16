@@ -47,4 +47,4 @@ Proactively load Use the `gd-quality:test-suite-generator` skill. when the task 
 
 - Skill: `gd-quality:test-suite-generator` (owns the methodologies, frameworks, KPIs, and safety
   rules)
-- Related command: /gd-quality:test-suite-generator
+- Related command: /gd-quality:test-suite-generator-session

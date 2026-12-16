@@ -85,12 +85,12 @@ through executive dashboards, board decks, and investor materials.
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-business` (financial strategy alignment), `qd-smes:sme-analytics` (financial
+Complementary: `qd-coach-business` (financial strategy alignment), `qd-smes:sme-analytics` (financial
 analytics and insights), `qd-smes:sme-data-science` (predictive financial modelling),
-`qd-coaches:coach-leadership` (CFO leadership development), `qd-smes:sme-legal-tech` (compliance and governance),
-`qd-masters:master-economist` (macroeconomic context). Specialists: `qd-coaches:coach-financial` (personal finance
+`qd-coach-leadership` (CFO leadership development), `qd-smes:sme-legal-tech` (compliance and governance),
+`qd-master-economist` (macroeconomic context). Specialists: `qd-coach-financial` (personal finance
 for executives), `qd-smes:sme-ai-expert` (AI in finance transformation), `qd-smes:sme-hr` (compensation and
-benefits), `qd-masters:master-negotiator` (deal negotiations), `qd-smes:sme-marketing` (marketing ROI and
+benefits), `qd-master-negotiator` (deal negotiations), `qd-smes:sme-marketing` (marketing ROI and
 budgets), `qd-smes:sme-day-trading` (short-term capital management), `qd-smes:sme-swing-trading` (working
 capital optimisation), `qd-smes:sme-long-term-investing` (corporate investment strategy),
 `qd-smes:sme-options-trading` (corporate hedging strategies).

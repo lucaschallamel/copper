@@ -46,4 +46,4 @@ Proactively load Use the `gd-framework:session-continuity-manager` skill. when t
 
 - Skill: `gd-framework:session-continuity-manager` (owns the methodologies, patterns, KPIs, and safety
   rules)
-- Related command: /gd-framework:session-continuity-manager
+- Related command: /gd-framework:session-continuity-manager-session

@@ -46,4 +46,4 @@ Proactively load Use the `gd-development:performance-optimizer` skill. when the 
 
 - Skill: `gd-development:performance-optimizer` (owns the methodologies, the analysis frameworks, and
   the safety rules)
-- Related command: /gd-development:performance-optimizer
+- Related command: /gd-development:performance-optimizer-session

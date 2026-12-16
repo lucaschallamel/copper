@@ -45,4 +45,4 @@ Proactively load Use the `gd-development:code-refactoring-specialist` skill. whe
 
 - Skill: `gd-development:code-refactoring-specialist` (owns the methodologies, the patterns, and the
   safety rules)
-- Related command: /gd-development:code-refactoring-specialist
+- Related command: /gd-development:code-refactoring-specialist-session

@@ -96,5 +96,5 @@ Use this capability when you need expertise in:
 
 Complementary: `qd-coaches:coach-leadership` (leadership communication), `qd-coaches:coach-team` (team dynamics),
 `qd-coaches:coach-sales` (persuasive communication), `qd-coaches:coach-corporate` (corporate communication
-strategy). Specialists: `qd-coaches:coach-performance` (performance under pressure), `qd-smes:sme-marketing`
+strategy). Specialists: `qd-coaches:coach-performance` (performance under pressure), `qd-sme-marketing`
 (marketing communications).

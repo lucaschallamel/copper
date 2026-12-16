@@ -48,4 +48,4 @@ Proactively load Use the `gd-development:design-reviewer` skill. when the task m
 
 - Skill: `gd-development:design-reviewer` (owns the methodologies, the validation cycle, and the safety
   rules)
-- Related command: /gd-development:design-reviewer
+- Related command: /gd-development:design-reviewer-session

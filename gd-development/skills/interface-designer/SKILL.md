@@ -129,6 +129,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-development:mobile-app-developer`, `gd-development:design-reviewer`, `gd-architecture:system-architect`,
+Complementary: `gd-development:mobile-app-developer`, `gd-development:design-reviewer`, `gd-system-architect`,
 `gd-development:code-reviewer`. Workflow: Design -> Implementation -> Testing; Interface Design -> API Design ->
 Documentation; Accessibility Design -> Compliance Testing -> Validation.

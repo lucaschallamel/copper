@@ -29,10 +29,11 @@ from pathlib import Path
 
 # The documentation root is DISCOVERED, not assumed (TD-178). Copied from the
 # `check-adr-index.py` precedent, which already layered explicit-argument ->
-# walk-and-discover -> validate-the-subtree. Deliberately DUPLICATED rather than
-# imported: core scripts have no import seam, and the one script that builds one
-# (`telemetry_cli.py`, via `sys.path.insert`) is deployed to NEITHER host, so an
-# import would rest on an untested foundation (TD-178 S2, C4).
+# walk-and-discover -> validate-the-subtree. DUPLICATED, not imported: TD-178 (S2,
+# C4) had no shipped import seam to use. This gate loads `check-count-drift.py` by
+# path (`_count_on_disk` below), as the two repository gates now load
+# `_gate_common.py` (TD-230); this resolver stays here because each guard names its
+# own subtree and the lines read better here.
 DOCS_ROOT_ENV = "COPPER_DOCS_ROOT"
 DOCS_ROOT_CANDIDATES = ("docs-copper", "docs")
 # The subtree this guard needs. A candidate must CONTAIN it, not merely exist.

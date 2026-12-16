@@ -52,4 +52,4 @@ Proactively load Use the `gd-development:code-reviewer` skill. when the task men
 
 - Skill: `gd-development:code-reviewer` (owns the methodologies, the review pyramid, and the safety
   rules)
-- Related command: /gd-development:code-reviewer
+- Related command: /gd-development:code-reviewer-session

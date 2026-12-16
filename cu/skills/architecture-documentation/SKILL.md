@@ -1,8 +1,8 @@
 ---
 name: architecture-documentation
 description: Architecture document authoring skill providing templates for Architecture Decision Records (ADRs), technical design specifications, and API endpoint documentation. Use when creating, reviewing, or maintaining architecture documentation artefacts.
-version: 1.1.1
-last_updated: '2026-10-18'
+version: 1.2.0
+last_updated: '2026-11-21'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: the enterprise-architect role | Secondary: the project-management and pre-sales roles, any agent producing architecture documentation'
 ---
@@ -98,6 +98,44 @@ Each template in `resources/` provides:
 - Cross-reference related ADRs, technical designs, and user stories
 - Keep lifecycle history in YAML frontmatter only; do not duplicate it in the body
 - Never hardcode personal names in templates; always resolve from context
+
+### Worked Example
+
+**Request**: "We are moving session storage from in-process memory to Redis so we can run three
+instances. Write it up."
+
+1. **Pick the document**: a technology choice that changes how the system scales is an ADR, not a
+   technical design (no feature-level detail yet).
+2. **Number it**: read the ADR index (`docs-copper/architecture/adr/README.md`), take the highest
+   number plus one, say `ADR-042`, file `ADR-042-session-storage-in-redis.md`.
+3. **Fill the template** (`resources/adr-template.md`), `status: Proposed`:
+   - **Context and Problem Statement**: one instance holds sessions in memory, so a second instance
+     logs users out; the target is three instances behind the load balancer.
+   - **Decision Drivers**: horizontal scaling, session survival across a deploy, operational cost.
+   - **Considered Options**: sticky sessions on the load balancer; signed client-side tokens; a
+     shared Redis store. Give each its pros and cons against the drivers.
+   - **Decision Outcome**: Redis, because it is the only option that survives an instance restart
+     without changing the client; tag it `**[CODE]**` with the matching principle code.
+   - **Consequences**: Redis becomes a dependency to run and monitor; session data now crosses the
+     network, so name the encryption-in-transit requirement.
+4. **Index it**: add the row to the ADR index with the same status and, if the index has a
+   Recommended Sequencing diagram, add `ADR-042` to it as an explicit node; then run
+   `scripts/check-adr-index.py`, which must exit 0.
+
+### When Information Is Missing or a Check Fails
+
+- **The decision is not yet made** (the user is still choosing): write the ADR as `Proposed` with
+  the options and drivers, and leave Decision Outcome as an open question; never record a choice the
+  deciders have not made.
+- **A driver or constraint is unknown** (load figures, a compliance requirement): name it as an
+  assumption in the Context, and ask for it before the ADR moves to `Accepted`.
+- **The new decision contradicts an existing ADR**: do not edit the old ADR's content; set its
+  `status` to `Superseded` and its `superseded_by` to the new ADR, and link both ways.
+- **The index check fails**: it names the drift (status mismatch, missing row, orphan row, or the
+  newest ADR missing from the sequencing diagram); fix the index or the diagram to follow the ADR
+  frontmatter, which is the source of truth.
+- **The request mixes a decision with implementation detail**: split it, an ADR for the choice and a
+  technical design (`resources/technical-design-template.md`) for how it is built.
 
 ---
 

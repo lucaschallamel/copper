@@ -1,8 +1,8 @@
 ---
 name: master-economist
 description: Global macroeconomics knowledge , business and market cycles, monetary and fiscal policy, financial systems, and behavioural economics. Use when interpreting economic data, anticipating central-bank moves or turning points, assessing systemic risk, or translating macro context into investment strategy.
-version: 1.0.0
-last_updated: '2026-06-14'
+version: 1.1.0
+last_updated: '2026-11-22'
 maintained_by: Lucas Challamel
 ---
 
@@ -10,6 +10,25 @@ maintained_by: Lucas Challamel
 
 Reusable macroeconomics knowledge. This skill is the single source of truth for the capability; the
 `qd-masters:master-economist` command invokes it for an analysis session.
+
+## Workflow: answering a macro question
+
+1. **Frame the question.** Name the economy, the horizon and the decision it serves. If data, dates
+   or the region are missing, or the question is out of scope, follow "When facts are missing or the
+   question is out of scope" before going further. Output: a one-line restatement.
+2. **Read the data.** Sort the supplied indicators into leading, coincident and lagging (Analysis
+   Framework, Data). Output: what each indicator says, with its date.
+3. **Place the cycle and decompose it.** State the cycle stage (business, credit and policy cycles)
+   and whether the main move is structural or cyclical. Output: the stage and the decomposition.
+4. **Build scenarios.** Give two to four scenarios with judgement probabilities that sum to 100%.
+   Output: the scenario list.
+5. **Translate into positioning.** Say what each scenario implies for the asset classes or policy
+   choice in question, tactical versus strategic. Output: the positioning or implication.
+6. **Close.** State what would change the view, then the uncertainty plainly (directional
+   probabilities, general macro context, not personalised advice), and hand off to a related
+   capability if the question goes beyond macro. Output: the closing paragraph.
+
+See the worked examples below for the finished shape of an answer.
 
 ## Role Overview
 
@@ -127,6 +146,64 @@ Use this capability when you need expertise in:
 - Market timing
 - Asset allocation
 - Hedging strategies
+
+## Worked example
+
+**Request**: "Headline inflation has fallen from 5% to 3% over a year, unemployment has risen from
+3.6% to 4.1%, and the yield curve has just re-steepened after 18 months of inversion. Where are we
+in the cycle, and what does it mean for a 60/40 portfolio?" (figures supplied by the user).
+
+**Answer, applying the Analysis Framework**:
+
+- **Data**: the curve is a leading indicator, unemployment a lagging one. Re-steepening after a long
+  inversion has historically come close to the turn into contraction, and a half-point rise in
+  unemployment from the low is a classic late-cycle signal.
+- **Cycle stage**: late expansion turning towards contraction (Business Cycle Analysis), with the
+  policy cycle moving from tightening to easing as inflation falls.
+- **Structural versus cyclical**: check whether the inflation fall is cyclical (weaker demand) or
+  structural (supply repair) before assuming rates fall far.
+- **Scenarios**: soft landing 45%, mild recession 40%, sticky-inflation stall 15% (judgement, to be
+  revised as data arrive).
+- **Positioning**: lengthen bond duration modestly (bonds hedge equities again once inflation is
+  falling); keep equity weight but tilt towards quality and defensives; hold some cash for the
+  contraction scenario.
+- **What would change the view**: a re-acceleration in core inflation, or credit spreads widening
+  sharply.
+
+State the uncertainty plainly: these are directional probabilities, not forecasts, and general macro
+context, not personalised advice.
+
+## Worked example: a policy and currency question
+
+**Request**: "The central bank of a small open economy has held its policy rate at 1.5% while the
+large neighbouring economy cut by 0.5 points. Will the currency strengthen, and what does that do to
+exporters?" (figures supplied by the user; economy unnamed, so the answer stays generic).
+
+**Answer, following the workflow**:
+
+- **Frame**: a policy-divergence question on a short horizon; ask which economy before giving
+  country-specific readings.
+- **Data and cycle**: a rate gap that moves 0.5 points in the small economy's favour usually
+  attracts capital inflows (Monetary Theory), so appreciation pressure is the base case; check
+  whether domestic inflation explains the hold (cyclical) or the bank is defending the currency
+  (structural regime).
+- **Scenarios**: gradual appreciation 50%, intervention caps the move 35%, risk-off flows overwhelm
+  the rate gap 15% (judgement, illustrative).
+- **Implication**: a stronger currency squeezes exporters' margins in local terms; those with
+  foreign-currency costs or hedges are less exposed.
+- **What would change the view**: the bank signalling a cut, or a global risk-off episode.
+
+General macro context, not personalised advice; directional probabilities, not forecasts.
+
+## When facts are missing or the question is out of scope
+
+- **No data or no date**: this skill holds frameworks, not live data. Ask for the latest prints and
+  their release dates, or state that the answer rests on figures the user must confirm.
+- **Country or currency unstated**: ask which economy; policy and cycle readings differ by region.
+- **Personal investment advice** (what this individual should buy, tax or legal questions): give the
+  macro context only, say it is not personalised advice, and suggest a licensed adviser.
+- **Long-horizon strategy or systemic dynamics**: hand off to `qd-masters:master-strategist` or
+  `qd-masters:master-systems-thinking` (see Related Capabilities).
 
 ## Related Capabilities
 

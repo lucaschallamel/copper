@@ -174,7 +174,7 @@ TYPE_SPECIFIC_FIELDS = {
         "environment": str,
     },
     "security": {
-        "cvss_score": float,
+        "cvss_score": float,  # enforced in _validate_security_rules (BUG-418)
         "vulnerability_type": str,
         "compliance_framework": str,
         "remediation_deadline": str,
@@ -461,7 +461,20 @@ class UserStoryValidator:
         # Validate enum values
         for field_name, value in yaml_data.items():
             if field_name in VALID_ENUMS:
-                if isinstance(value, str) and value not in VALID_ENUMS[field_name]:
+                if not isinstance(value, str):
+                    # A value that is not text passed unchecked (BUG-418); an empty
+                    # one ([]) stays absent, and story_type reports its own below.
+                    if value != []:
+                        self.errors.append(
+                            ValidationError(
+                                file_path,
+                                "YAML",
+                                "INVALID_FIELD_TYPE",
+                                f"Field '{field_name}' must be text, got {value!r}",
+                            )
+                        )
+                        passed = False
+                elif value not in VALID_ENUMS[field_name]:
                     allowed = ", ".join(sorted(VALID_ENUMS[field_name]))
                     self.errors.append(
                         ValidationError(
@@ -476,7 +489,17 @@ class UserStoryValidator:
 
         # Validate type-specific fields
         story_type = yaml_data.get("story_type")
-        if story_type and story_type in STORY_TYPE_MAP:
+        if story_type == []:  # an empty value parses as [] (BUG-418)
+            self.errors.append(
+                ValidationError(
+                    file_path,
+                    "YAML",
+                    "INVALID_FIELD_TYPE",
+                    f"Field 'story_type' must be text, got {story_type!r}",
+                )
+            )
+            passed = False
+        elif isinstance(story_type, str) and story_type in STORY_TYPE_MAP:
             type_key = STORY_TYPE_MAP[story_type]
             if type_key in TYPE_SPECIFIC_FIELDS:
                 required_fields = TYPE_SPECIFIC_FIELDS[type_key]
@@ -558,7 +581,12 @@ class UserStoryValidator:
                     elif value.lower() in ("true", "false"):
                         yaml_data[key] = value.lower() == "true"
                     elif value.replace(".", "", 1).isdigit():
-                        yaml_data[key] = float(value) if "." in value else int(value)
+                        try:
+                            yaml_data[key] = (
+                                float(value) if "." in value else int(value)
+                            )
+                        except ValueError:  # "²", or past the int digit limit (BUG-418)
+                            yaml_data[key] = value
                     else:
                         yaml_data[key] = value
 
@@ -620,7 +648,10 @@ class UserStoryValidator:
             return False
 
         story_type = yaml_data.get("story_type")
-        if story_type not in PROGRESS_BLOCK_REQUIRED_TYPES:
+        if (
+            isinstance(story_type, list)
+            or story_type not in PROGRESS_BLOCK_REQUIRED_TYPES
+        ):
             return True
 
         try:
@@ -711,6 +742,49 @@ class UserStoryValidator:
 
         return passed
 
+    def _field_type_ok(
+        self, yaml_data: dict[str, Any], field: str, file_path: Path, number=False
+    ) -> bool:
+        """One error when a field has a type the next operation cannot take (BUG-418).
+
+        Callers check right before that operation, so only inputs that crashed change.
+        """
+        value = yaml_data.get(field)
+        ok = isinstance(value, int | float if number else str)
+        if not ok:
+            kind = "a number" if number else "text"
+            self.errors.append(
+                ValidationError(
+                    file_path,
+                    "BUSINESS_RULES",
+                    "INVALID_FIELD_TYPE",
+                    f"Field '{field}' must be {kind}, got {value!r}",
+                )
+            )
+        return ok
+
+    def _date(
+        self, yaml_data: dict[str, Any], field: str, file_path: Path
+    ) -> datetime | None:
+        """The field as a date, or None after one error (BUG-418).
+
+        A date that did not parse used to skip the rule silently."""
+        if not self._field_type_ok(yaml_data, field, file_path):
+            return None
+        value = yaml_data[field]
+        try:
+            return datetime.strptime(value, "%Y-%m-%d")
+        except ValueError:
+            self.errors.append(
+                ValidationError(
+                    file_path,
+                    "BUSINESS_RULES",
+                    "INVALID_DATE",
+                    f"Field '{field}' must be a date (YYYY-MM-DD), got {value!r}",
+                )
+            )
+            return None
+
     def _validate_security_rules(
         self, yaml_data: dict[str, Any], file_path: Path
     ) -> bool:
@@ -720,30 +794,45 @@ class UserStoryValidator:
         remediation_deadline = yaml_data.get("remediation_deadline", "")
         created = yaml_data.get("created", "")
 
+        # An empty value parses as [] (or ""): treat it as absent (BUG-418).
+        if cvss_score in ([], ""):
+            cvss_score = 0.0
+        if isinstance(cvss_score, bool) or not isinstance(cvss_score, int | float):
+            self.errors.append(
+                ValidationError(
+                    file_path,
+                    "BUSINESS_RULES",
+                    "INVALID_CVSS_SCORE",
+                    f"Field 'cvss_score' must be a number, got {cvss_score!r}",
+                )
+            )
+            return False
+
         # High CVSS (>=7.0) requires prompt remediation per framework defaults
         if cvss_score >= 7.0 and remediation_deadline and created:
-            try:
-                created_date = datetime.strptime(created, "%Y-%m-%d")
-                deadline_date = datetime.strptime(remediation_deadline, "%Y-%m-%d")
-                days_diff = (deadline_date - created_date).days
+            created_date = self._date(yaml_data, "created", file_path)
+            if created_date is None:
+                return False
+            deadline_date = self._date(yaml_data, "remediation_deadline", file_path)
+            if deadline_date is None:
+                return False
+            days_diff = (deadline_date - created_date).days
 
-                # Framework default: high-severity vulnerabilities should be
-                # addressed within 7 days.
-                if days_diff > 7:
-                    self.errors.append(
-                        ValidationError(
-                            file_path,
-                            "BUSINESS_RULES",
-                            "REMEDIATION_DEADLINE_TOO_LATE",
-                            "High CVSS vulnerability "
-                            f"(score: {cvss_score}) remediation deadline is "
-                            f"{days_diff} days after creation. Should be within "
-                            "7 days unless a documented exception exists.",
-                        )
+            # Framework default: high-severity vulnerabilities should be
+            # addressed within 7 days.
+            if days_diff > 7:
+                self.errors.append(
+                    ValidationError(
+                        file_path,
+                        "BUSINESS_RULES",
+                        "REMEDIATION_DEADLINE_TOO_LATE",
+                        "High CVSS vulnerability "
+                        f"(score: {cvss_score}) remediation deadline is "
+                        f"{days_diff} days after creation. Should be within "
+                        "7 days unless a documented exception exists.",
                     )
-                    passed = False
-            except ValueError:
-                pass  # Date parsing errors handled elsewhere
+                )
+                passed = False
 
         return passed
 
@@ -756,26 +845,29 @@ class UserStoryValidator:
         created = yaml_data.get("created", "")
 
         if debt_age_days and created:
-            try:
-                created_date = datetime.strptime(created, "%Y-%m-%d")
-                today = datetime.now()
-                actual_age = (today - created_date).days
+            created_date = self._date(yaml_data, "created", file_path)
+            if created_date is None:
+                return False
+            today = datetime.now()
+            actual_age = (today - created_date).days
+            if not self._field_type_ok(
+                yaml_data, "debt_age_days", file_path, number=True
+            ):
+                return False
 
-                # Allow 5-day tolerance for manual updates
-                if abs(actual_age - debt_age_days) > 5:
-                    self.warnings.append(
-                        ValidationError(
-                            file_path,
-                            "BUSINESS_RULES",
-                            "DEBT_AGE_MISMATCH",
-                            f"debt_age_days ({debt_age_days}) does not match "
-                            f"calculated age ({actual_age} days from created "
-                            "date). Consider updating",
-                            "WARNING",
-                        )
+            # Allow 5-day tolerance for manual updates
+            if abs(actual_age - debt_age_days) > 5:
+                self.warnings.append(
+                    ValidationError(
+                        file_path,
+                        "BUSINESS_RULES",
+                        "DEBT_AGE_MISMATCH",
+                        f"debt_age_days ({debt_age_days}) does not match "
+                        f"calculated age ({actual_age} days from created "
+                        "date). Consider updating",
+                        "WARNING",
                     )
-            except ValueError:
-                pass
+                )
 
         return passed
 
@@ -783,6 +875,10 @@ class UserStoryValidator:
         """Validate CI story business rules."""
         passed = True
         retrospective_id = yaml_data.get("retrospective_id", "")
+        if retrospective_id and not self._field_type_ok(
+            yaml_data, "retrospective_id", file_path
+        ):
+            return False
 
         if retrospective_id and not RETRO_ID_PATTERN.match(retrospective_id):
             self.errors.append(
@@ -805,6 +901,8 @@ class UserStoryValidator:
         """Validate RA story business rules."""
         passed = True
         raid_id = yaml_data.get("raid_id", "")
+        if raid_id and not self._field_type_ok(yaml_data, "raid_id", file_path):
+            return False
 
         if raid_id and not RAID_ID_PATTERN.match(raid_id):
             self.errors.append(
@@ -822,7 +920,10 @@ class UserStoryValidator:
 
     def validate_body_sections(self, file_path: Path) -> bool:
         """Phase 5: Validate body-level structural sections."""
-        content = file_path.read_text(encoding="utf-8")
+        try:
+            content = file_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False  # Phase 1 already failed this file (BUG-418)
         passed = True
 
         yaml_data = self._parse_yaml_frontmatter(file_path)

@@ -87,5 +87,5 @@ Use this capability when you need expertise in:
 
 Complementary: `qd-coaches:coach-spiritual` (deeper spiritual exploration), `qd-coaches:coach-wellness` (holistic
 well-being), `qd-coaches:coach-performance` (peak performance), `qd-coaches:coach-life` (life integration).
-Specialists: `qd-smes:sme-neuroscience` (brain science of meditation), `qd-coaches:coach-executive` (leadership
+Specialists: `qd-sme-neuroscience` (brain science of meditation), `qd-coaches:coach-executive` (leadership
 mindfulness).

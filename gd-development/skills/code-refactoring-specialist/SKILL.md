@@ -125,6 +125,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-development:code-reviewer`, `gd-architecture:system-architect`, `gd-development:performance-optimizer`,
-`gd-security:security-analyzer`. Workflow: Code Review -> Refactoring -> Test Generation -> Quality Gates;
+Complementary: `gd-development:code-reviewer`, `gd-system-architect`, `gd-development:performance-optimizer`,
+`gd-security-analyzer`. Workflow: Code Review -> Refactoring -> Test Generation -> Quality Gates;
 Architecture Design -> Refactoring -> Performance Optimisation.

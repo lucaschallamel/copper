@@ -1,6 +1,6 @@
 # SEC - Security Story Type Guidance
 
-**Story Type**: Security | **Prefix**: SEC-NNN | **Version**: 1.1.0 | **Last Updated**: 2025-01-23
+**Story Type**: Security | **Prefix**: SEC-NNN | **Version**: 1.1.1 | **Last Updated**: 2026-12-13
 
 ---
 
@@ -31,15 +31,23 @@ story_id: SEC-012
 story_type: security
 title: 'Upgrade log4j to remediate CVE-2021-44228'
 vulnerability_type: 'Remote Code Execution' # e.g., "SQL Injection", "XSS"
-cvss_score: 10.0 # 0.0-10.0 CVSS score
-compliance_framework: OWASP # GDPR|ISO27001|OWASP|NIST_CSF|PCI_DSS|Swiss_DPA|project_specific
-remediation_deadline: 2025-02-01 # compliance or SLA deadline
+cvss_score: 10.0
+compliance_framework: OWASP
+remediation_deadline: 2025-02-01
 cve_id: CVE-2021-44228 # if applicable
 priority: High
 story_points: 8
 status: Done
 ---
 ```
+
+Leave `cvss_score:` empty while the score is unknown, or for a compliance gap with no CVSS score;
+write a plain number from 0.0 to 10.0 otherwise (`user-story-validator.py` reports a value that is
+not a number). `compliance_framework` takes one of `GDPR`, `ISO27001`, `OWASP`, `NIST_CSF`,
+`PCI_DSS`, `Swiss_DPA` or `project_specific`; `remediation_deadline` is the compliance or SLA
+deadline, as `YYYY-MM-DD`. Write these values with no trailing comment: the comment becomes part of
+the value, which then fails its check. An empty score skips the 7-day remediation-window check
+(which also needs `created`), so set the score as soon as it is known.
 
 ---
 
@@ -157,7 +165,7 @@ story_id: SEC-020
 story_type: security
 title: 'Implement sensitive data access logging for audit compliance'
 vulnerability_type: 'Compliance Gap'
-cvss_score: N/A
+cvss_score:
 compliance_framework: ISO27001
 remediation_deadline: 2025-03-01
 priority: High
@@ -380,5 +388,5 @@ stmt.setString(1, "%" + searchTerm + "%");
 
 ---
 
-_SEC-security-guidance.md | Version 1.1.0 | Last Updated: 2025-01-23 | COPPER Project Documentation_
+_SEC-security-guidance.md | Version 1.1.1 | Last Updated: 2026-12-13 | COPPER Project Documentation_
 ```

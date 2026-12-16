@@ -92,6 +92,6 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-mental` (peak-performance mindset), `qd-coaches:coach-performance` (general
-performance optimisation), `qd-smes:sme-psychology` (behavioural-psychology insights). Specialists:
-`qd-smes:sme-finance` (market analysis and fundamentals), `qd-smes:sme-risk-management` (technical risk
+performance optimisation), `qd-sme-psychology` (behavioural-psychology insights). Specialists:
+`qd-sme-finance` (market analysis and fundamentals), `qd-sme-risk-management` (technical risk
 frameworks).

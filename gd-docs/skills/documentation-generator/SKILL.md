@@ -1,8 +1,10 @@
 ---
 name: documentation-generator
-description: Technical-documentation knowledge , documentation architecture, the Diataxis framework, Docs-as-Code, OpenAPI/API reference generation, content strategy, and documentation quality assurance. Use when creating documentation, API docs, user guides, or README files, or planning a documentation ecosystem. Pairs with a bundled heading-extraction helper.
-version: 1.0.0
-last_updated: '2026-06-14'
+description: 'Documentation procedure: classify each request by Diataxis quadrant and split mixed pages, treat the code and its help output as the source of truth, label unverified facts, and show expected output beside examples; bundled heading-extraction helper. Use before writing or restructuring any documentation, README, guide, tutorial or API reference.
+
+  '
+version: 1.1.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 ---
 
@@ -81,6 +83,84 @@ python scripts/extract_headings.py README.md docs/guide.md
 python scripts/extract_headings.py --json docs/*.md
 ```
 
+## Documentation Workflow
+
+**Inputs**: the documentation request, the intended reader, the existing docs (paths), and the
+source of truth for the facts (code, OpenAPI spec, CLI `--help` output, configuration schema).
+
+1. **Classify the request.** Name the reader and the Diataxis quadrant (tutorial, how-to, reference
+   or explanation). One page serves one quadrant; split a request that mixes two.
+2. **Inventory the existing docs** with `scripts/extract_headings.py`, and decide where the new
+   content goes: an existing heading, a new section under it, or a new page.
+3. **Collect the facts** from the source of truth, not from older prose: signatures, flags,
+   defaults, error messages, endpoints and authentication.
+4. **Outline** the page with headings that fit the existing hierarchy and the quadrant's shape (a
+   how-to is goal, prerequisites, numbered steps, result).
+5. **Draft** with a runnable example for each task and the expected output beside it.
+6. **Verify.** Run the examples, check every link and anchor, and lint any OpenAPI spec.
+7. **Deliver** the page with a short note stating what was verified and what was not.
+
+**Outputs**: the new or updated pages and the verification note. **Done check**: every command or
+code sample was run or is marked unverified, every link resolves, and the page sits under a heading
+from the inventory or its new location is justified.
+
+### Worked example
+
+Input: "Add a how-to for exporting invoices to the `invoicer` CLI docs." Running
+`python scripts/extract_headings.py README.md` prints:
+
+```text
+README.md:1: invoicer
+README.md:5:   Installation
+README.md:7:   Usage
+README.md:13:     Commands
+README.md:15:   Licence
+```
+
+Expected output: a new `### Export invoices` section under `## Usage` (after `### Commands`, so the
+reference stays separate from the task), shaped as a how-to: the goal in one line, the prerequisite
+(an authenticated profile), numbered steps using the flags read from `invoicer export --help`, a
+sample command with its real output, and a link back to the `### Commands` reference. The note says
+the sample was run against version 2.3 of the CLI.
+
+### Worked example: reorganising docs that mix quadrants
+
+Input: "Our docs folder is a mess; restructure it." Running
+`python scripts/extract_headings.py docs/setup.md docs/api.md docs/legacy.md` prints:
+
+```text
+docs/setup.md:1: Setup
+docs/setup.md:3:   Tutorial: your first project
+docs/setup.md:20:   Configuration options
+docs/api.md:1: API
+docs/api.md:3:   Endpoints
+```
+
+with `warning: cannot read docs/legacy.md: [Errno 2] No such file or directory: ...` on standard
+error and exit code 1.
+
+Expected output: no files are moved yet. The agent first reports that `docs/legacy.md` could not be
+read (fix the path and rerun) and asks who the docs are for, since "a mess" names no reader. It then
+proposes a plan rather than edits: split `docs/setup.md` into a tutorial page and a reference page
+for the configuration options (one quadrant per page), and keep `docs/api.md` as reference. The
+outline lists only the files that were read, and the note marks `docs/legacy.md` as not inventoried.
+
+### Errors and edge cases
+
+- **Reader or purpose unclear**: ask who reads the page and what they must be able to do after it;
+  until answered, draft for the most likely reader and say which one was assumed.
+- **Docs and code disagree**: the code wins. Document the code's behaviour and list each discrepancy
+  for the maintainer, since either the doc or the code may be the bug.
+- **No source of truth** (no spec, no code access): write only what can be confirmed, mark the rest
+  as "to confirm", and never invent parameters, defaults or response fields.
+- **Helper script errors**: a missing or permission-denied file prints `warning: cannot read ...`
+  and the script exits 1; fix the path and rerun. A file that is not UTF-8 stops the script with a
+  traceback; convert it to UTF-8 or read its headings by hand. `(no headings found)` means the file
+  has no ATX headings (it may use Setext underlines), so read its structure by hand.
+- **Python unavailable**: read the headings directly from the files; the script only saves time.
+- **Examples cannot be run** (no credentials, no test environment): keep them, label them "not run",
+  and name what is needed to verify them.
+
 ## Tooling Knowledge Reference
 
 - **Platforms**: Docusaurus, Jekyll, VuePress, ReadTheDocs, GitBook, MkDocs
@@ -132,5 +212,5 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-architecture:system-architect`, `gd-architecture:api-designer`, `gd-quality:test-suite-generator`. Workflow: Code
+Complementary: `gd-system-architect`, `gd-api-designer`, `gd-test-suite-generator`. Workflow: Code
 Complete -> Documentation -> Review; API Design -> Implementation -> Documentation.

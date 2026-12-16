@@ -126,7 +126,7 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-sales` (sales-to-CS handoff optimisation), `qd-smes:sme-product-manager`
+Complementary: `qd-coach-sales` (sales-to-CS handoff optimisation), `qd-smes:sme-product-manager`
 (product feedback and roadmap), `qd-smes:sme-data-science` (predictive analytics for CS). Specialists:
-`qd-smes:sme-marketing` (customer marketing programmes), `qd-coaches:coach-communications` (executive
+`qd-smes:sme-marketing` (customer marketing programmes), `qd-coach-communications` (executive
 communication), `qd-smes:sme-analytics` (customer analytics depth).

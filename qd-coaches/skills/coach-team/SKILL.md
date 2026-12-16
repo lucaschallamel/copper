@@ -87,4 +87,4 @@ Use this capability when you need expertise in:
 Complementary: `qd-coaches:coach-leadership` (leader-team alignment), `qd-coaches:coach-communications` (team
 communication), `qd-coaches:coach-agile` (agile team practices). Specialists: `qd-coaches:coach-performance`
 (individual performance in teams), `qd-coaches:coach-quality-assurance` (quality culture in teams),
-`qd-smes:sme-psychology` (team-psychology insights).
+`qd-sme-psychology` (team-psychology insights).

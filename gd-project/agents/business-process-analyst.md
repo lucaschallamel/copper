@@ -48,4 +48,4 @@ Proactively load Use the `gd-project:business-process-analyst` skill. when the t
 ## Cross-References
 
 - Skill: `gd-project:business-process-analyst` (owns the methodologies, patterns, and KPIs)
-- Related command: /gd-project:business-process-analyst
+- Related command: /gd-project:business-process-analyst-session

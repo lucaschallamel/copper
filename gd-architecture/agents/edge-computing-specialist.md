@@ -46,4 +46,4 @@ Proactively load Use the `gd-architecture:edge-computing-specialist` skill. when
 ## Cross-References
 
 - Skill: `gd-architecture:edge-computing-specialist` (owns the methodologies, patterns, and KPIs)
-- Related command: /gd-architecture:edge-computing-specialist
+- Related command: /gd-architecture:edge-computing-specialist-session

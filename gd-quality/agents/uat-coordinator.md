@@ -46,4 +46,4 @@ Proactively load Use the `gd-quality:uat-coordinator` skill. when the task menti
 ## Cross-References
 
 - Skill: `gd-quality:uat-coordinator` (owns the methodologies, frameworks, KPIs, and UAT knowledge)
-- Related command: /gd-quality:uat-coordinator
+- Related command: /gd-quality:uat-coordinator-session

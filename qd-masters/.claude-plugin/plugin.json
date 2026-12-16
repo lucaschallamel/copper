@@ -12,5 +12,5 @@
   "description": "Quad master-tier personas as skill + command pairs, installable per master via /kit. The set is enumerated in includes, which is the source of truth.",
   "license": "MIT",
   "name": "qd-masters",
-  "version": "0.5.2"
+  "version": "0.6.0"
 }

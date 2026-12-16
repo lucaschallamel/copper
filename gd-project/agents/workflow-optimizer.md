@@ -50,4 +50,4 @@ Proactively load Use the `gd-project:workflow-optimizer` skill. when the task me
 ## Cross-References
 
 - Skill: `gd-project:workflow-optimizer` (owns the methodologies, frameworks, and KPIs)
-- Related command: /gd-project:workflow-optimizer
+- Related command: /gd-project:workflow-optimizer-session

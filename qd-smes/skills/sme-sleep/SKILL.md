@@ -122,9 +122,9 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-performance` (sleep for peak performance), `qd-coaches:coach-wellness` (holistic
-health and sleep), `qd-smes:sme-nutrition` (nutrition timing for sleep), `qd-coaches:coach-fitness` (exercise and
+Complementary: `qd-coach-performance` (sleep for peak performance), `qd-coach-wellness` (holistic
+health and sleep), `qd-smes:sme-nutrition` (nutrition timing for sleep), `qd-coach-fitness` (exercise and
 sleep optimisation), `qd-smes:sme-psychology` (sleep and mental health). Specialists:
-`qd-coaches:coach-naturopathy` (natural sleep remedies), `qd-smes:sme-neuroscience` (brain science of sleep),
-`qd-coaches:coach-life` (sleep-life balance), `qd-sme-healthcare` (medical sleep issues),
-`qd-coaches:coach-corporate` (organisational sleep wellness).
+`qd-coach-naturopathy` (natural sleep remedies), `qd-smes:sme-neuroscience` (brain science of sleep),
+`qd-coach-life` (sleep-life balance), `qd-sme-healthcare` (medical sleep issues),
+`qd-coach-corporate` (organisational sleep wellness).

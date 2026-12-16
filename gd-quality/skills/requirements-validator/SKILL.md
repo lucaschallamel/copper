@@ -1,8 +1,10 @@
 ---
 name: requirements-validator
-description: Requirements-quality knowledge , an 8-step validation cycle, formal verification, ambiguity detection, traceability, testability assurance, and risk-based prioritisation. Use when reviewing requirements, checking completeness and consistency, finding gaps, or verifying compliance.
-version: 1.0.0
-last_updated: '2026-06-14'
+description: 'Requirements validation in an 8-step cycle against ISO/IEC 29148: ambiguity, consistency, feasibility and testability per requirement, a severity per finding, and bidirectional traceability. Use whenever asked to review, critique or clean up requirements, user stories, acceptance criteria or a specification.
+
+  '
+version: 1.0.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 ---
 

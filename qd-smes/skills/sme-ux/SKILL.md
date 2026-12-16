@@ -118,9 +118,9 @@ Use this capability when you need expertise in:
 Complementary: `qd-smes:sme-product-manager` (product-design partnership), `qd-smes:sme-software-engineer`
 (design-engineering collaboration), `qd-smes:sme-marketing` (brand and marketing alignment),
 `qd-smes:sme-psychology` (behavioural design insights), `qd-smes:sme-analytics` (data-driven design
-decisions). Specialists: `qd-coaches:coach-innovation` (design-driven innovation), `qd-smes:sme-content-strategy`
-(content and UX alignment), `qd-coaches:coach-communications` (design storytelling), `qd-smes:sme-seo`
-(SEO-friendly design), `qd-masters:master-systems-thinking` (complex system design),
-`qd-smes:sme-requirements-analyst` (user-experience requirements), `qd-coaches:coach-quality-assurance`
+decisions). Specialists: `qd-coach-innovation` (design-driven innovation), `qd-smes:sme-content-strategy`
+(content and UX alignment), `qd-coach-communications` (design storytelling), `qd-smes:sme-seo`
+(SEO-friendly design), `qd-master-systems-thinking` (complex system design),
+`qd-smes:sme-requirements-analyst` (user-experience requirements), `qd-coach-quality-assurance`
 (user-experience quality), `qd-smes:sme-technical-writer` (user-facing documentation design),
 `qd-smes:sme-performance-engineer` (user-experience performance impact).

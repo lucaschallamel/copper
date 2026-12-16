@@ -1,8 +1,8 @@
 ---
 name: framework-authoring
 description: Framework-internal authoring skill providing templates and guidance for creating rules, definition-of-done documents, meeting minutes, and other framework-native artefacts. Use when creating, reviewing, or maintaining framework governance documents.
-version: 1.11.1
-last_updated: '2026-11-16'
+version: 1.12.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: framework maintainers | Secondary: any agent creating framework governance documents'
 ---
@@ -129,6 +129,26 @@ Each template in `resources/` provides:
 - Cross-reference related rules, ADRs, and stories
 - Keep lifecycle history in YAML frontmatter only
 - Write in British English (see `cu:language-formatting` skill)
+
+### When an Authoring Check Fails
+
+The guards in `scripts/` name the file and line they reject. Fix the artefact, never the guard, and
+re-run the same guard before moving on.
+
+| Failure                                                   | Likely cause                                                                                                                                    | What to do                                                                                                                                   |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `check-em-dash.py` flags a line                           | A pasted em or en dash outside a code fence                                                                                                     | Replace it with `,`, `:` or `-`; keep it only inside fenced code                                                                             |
+| `check-white-label-core.py` rejects a core file           | An organisation name or brand value in a shipped core asset                                                                                     | Move the content to the identity kit and leave a token or slot marker in core                                                                |
+| `check-no-client-literals.py` rejects a file              | A client codename, client name or named individual in any shipped kit                                                                           | Remove or genericise it in every kit; never relocate it, because the identity kit is shipped too                                             |
+| `check-personal-data.py` refuses a file                   | An absolute `/home/<name>` or `/Users/<name>` path, a denylist hit, a filled Rule 00 inside kit content, or a reference to a never-migrate path | Use a placeholder path (`~`, `<user>`), a role (`the maintainer`) or the Rule 00 slot; never weaken the gate's configuration to make it pass |
+| `check-precedence.py` refuses a rule                      | A T1 or T2 rule declares `paths`, or a tier is missing                                                                                          | Reclassify with the tests above: T1/T2 content is always-on                                                                                  |
+| `check-compression-honesty.py` reports a weakened spec    | A rule edit lost a directive (MUST, SHOULD, NEVER) or a governing threshold; a SHOULD raised to MUST in the same file is not a loss             | Restore it, or, if it moved, reference by path the resource it moved to                                                                      |
+| `check-count-drift.py` reports a mismatch                 | A new or removed asset; a stated count elsewhere was not updated                                                                                | Update every stated count it lists; prefer removing a hard-coded count to correcting it when the prose works without it                      |
+| `check-frontmatter.py` reports a missing field            | A new command or agent without the canonical frontmatter                                                                                        | Add the fields from the Canonical Frontmatter Contract below                                                                                 |
+| A guard cannot run (missing interpreter, unreadable file) | Environment, not content                                                                                                                        | Report it as not checked; never record it as a pass                                                                                          |
+
+When the right classification or home for content is unclear after the tests above, stop and ask the
+maintainer: a wrong tier silently changes when the guidance loads.
 
 ---
 

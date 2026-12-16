@@ -48,4 +48,4 @@ Proactively load Use the `gd-framework:security-architect` skill. when the task 
 ## Cross-References
 
 - Skill: `gd-framework:security-architect` (owns the methodologies, patterns, KPIs, and safety rules)
-- Related command: /gd-framework:security-architect
+- Related command: /gd-framework:security-architect-session

@@ -89,4 +89,4 @@ Use this capability when you need expertise in:
 
 Complementary: `qd-coaches:coach-career` (align career with life vision), `qd-coaches:coach-wellness` (health into
 lifestyle), `qd-coaches:coach-financial` (align wealth with life goals). Specialists: `qd-coaches:coach-spiritual`
-(meaning and purpose dimensions), `qd-smes:sme-psychology` (deeper psychological patterns).
+(meaning and purpose dimensions), `qd-sme-psychology` (deeper psychological patterns).

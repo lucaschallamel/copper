@@ -56,7 +56,7 @@ Five recurring plateaus, each with a different remedy:
 - **Armour avoidance** , leaves tanks unused because the procedures feel heavy. Remedy: one tank, one
   scenario, one procedure at a time.
 - **Post-loss discouragement** , attributes losses to dice. Remedy: an after-action review that
-  finds the decision, not the roll , see `qd-masters:master-asl-scenario-analysis`.
+  finds the decision, not the roll , see `qd-master-asl-scenario-analysis`.
 
 ## Calibrating Opponent Difficulty
 
@@ -96,8 +96,8 @@ where a NEIGHBOURING capability lives if the reader has it. `qd-coaches` therefo
 cross-kit dependency, and should not: requiring `qd-masters` would force 26 unrelated master skills
 on anyone who wants one coaching skill.
 
-This skill teaches and paces. What the rules SAY is `qd-masters:master-asl-rules`; how to fight a situation
-is `qd-masters:master-asl-doctrine`; preparing or reviewing a specific scenario is
-`qd-masters:master-asl-scenario-analysis`; playing alongside the learner is
+This skill teaches and paces. What the rules SAY is `qd-master-asl-rules`; how to fight a situation
+is `qd-master-asl-doctrine`; preparing or reviewing a specific scenario is
+`qd-master-asl-scenario-analysis`; playing alongside the learner is
 `qd-masters:master-asl-play-partner`. General coaching method beyond this game belongs to the other
 `qd-coach-*` skills.

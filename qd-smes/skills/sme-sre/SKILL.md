@@ -125,6 +125,6 @@ Complementary: `qd-smes:sme-devops` (infrastructure and deployment coordination)
 `qd-smes:sme-cloud-architect` (reliable cloud architecture design), `qd-smes:sme-security` (security incident
 response), `qd-smes:sme-network-admin` (network reliability and performance), `qd-smes:sme-software-engineer`
 (building reliability into applications). Specialists: `qd-smes:sme-data-engineer` (data pipeline
-reliability), `qd-smes:sme-ml-engineer` (ML system reliability), `qd-coaches:coach-agile` (balancing velocity
+reliability), `qd-smes:sme-ml-engineer` (ML system reliability), `qd-coach-agile` (balancing velocity
 with reliability), `qd-smes:sme-analytics` (reliability metrics and insights),
-`qd-masters:master-systems-thinking` (complex system failure modes).
+`qd-master-systems-thinking` (complex system failure modes).

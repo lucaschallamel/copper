@@ -1,8 +1,10 @@
 ---
 name: ai-integration-specialist
-description: LLM integration and prompt-engineering knowledge , RAG architecture, vector databases, AI orchestration frameworks, prompt optimisation, and production AI deployment. Use when integrating LLMs, designing prompts, building RAG systems, or implementing AI-powered features.
-version: 1.0.0
-last_updated: '2026-06-14'
+description: 'Production checklist for LLM and RAG features: an evaluation framework with before-and-after accuracy, latency (p95) and cost, provider fallback, prompt-injection and PII safety rules. Use before designing, reviewing or shipping anything that calls an LLM: RAG assistants, prompts, agents, vector search or AI-powered features.
+
+  '
+version: 1.0.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 ---
 
@@ -131,6 +133,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-data-ai:ml-pipeline-engineer`, `gd-data-ai:data-analytics-engineer`, `gd-architecture:system-architect`,
-`gd-security:security-analyzer`. Workflow: Requirements -> AI Design -> Integration -> Testing; RAG Setup ->
+Complementary: `gd-data-ai:ml-pipeline-engineer`, `gd-data-ai:data-analytics-engineer`, `gd-system-architect`,
+`gd-security-analyzer`. Workflow: Requirements -> AI Design -> Integration -> Testing; RAG Setup ->
 Optimisation -> Deployment.

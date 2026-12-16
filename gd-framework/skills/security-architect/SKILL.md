@@ -145,6 +145,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-architecture:system-architect`, `gd-security:security-analyzer`, `gd-architecture:data-architect`,
-`gd-architecture:api-designer`. Workflow: Security Design -> Threat Modelling -> Implementation; Architecture
+Complementary: `gd-system-architect`, `gd-security-analyzer`, `gd-data-architect`,
+`gd-api-designer`. Workflow: Security Design -> Threat Modelling -> Implementation; Architecture
 Review -> Security Analysis -> Validation; Compliance Planning -> Security Controls -> Audit.

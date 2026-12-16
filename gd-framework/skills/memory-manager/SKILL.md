@@ -1,10 +1,10 @@
 ---
 name: memory-manager
-description: 'Project-memory optimisation knowledge , information architecture, knowledge curation, compression, retrieval optimisation, and a memory-bank conciseness protocol. Use when project memory grows unwieldy, documentation needs organising, retrieval is slow, or memory-bank files need disciplined delta-only updates.
+description: 'Memory-bank conciseness protocol: per-file line budgets (activeContext 100 lines), delta-only updates, compressed Done/Decision/Next labels, no pasted code or file lists, history moved to an archive. Use whenever writing, trimming or restructuring project memory, context notes, activeContext or progress files, or any log an agent reloads each session.
 
   '
-version: 1.0.0
-last_updated: '2026-06-14'
+version: 1.0.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 ---
 

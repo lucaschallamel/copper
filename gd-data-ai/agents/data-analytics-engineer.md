@@ -51,4 +51,4 @@ Proactively load Use the `gd-data-ai:data-analytics-engineer` skill. when the ta
 
 - Skill: `gd-data-ai:data-analytics-engineer` (owns the methodologies, patterns, KPIs, and safety
   rules)
-- Related command: /gd-data-ai:data-analytics-engineer
+- Related command: /gd-data-ai:data-analytics-engineer-session

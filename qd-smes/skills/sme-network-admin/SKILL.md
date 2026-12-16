@@ -90,8 +90,8 @@ Complementary: `qd-smes:sme-security` (network security architecture), `qd-smes:
 networking integration), `qd-smes:sme-devops` (infrastructure automation), `qd-smes:sme-sre` (network
 reliability engineering), `qd-smes:sme-software-engineer` (application networking requirements).
 Specialists: `qd-smes:sme-legal-tech` (compliance and data sovereignty), `qd-smes:sme-data-engineer` (data
-transfer optimisation), `qd-coaches:coach-corporate` (network transformation initiatives), `qd-smes:sme-apple`
-(enterprise device networking), `qd-masters:master-systems-thinking` (complex network systems).
+transfer optimisation), `qd-coach-corporate` (network transformation initiatives), `qd-smes:sme-apple`
+(enterprise device networking), `qd-master-systems-thinking` (complex network systems).
 
 ## Context
 

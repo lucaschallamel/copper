@@ -80,4 +80,4 @@ The interactions that generate most questions:
 
 This skill knows what the rules SAY. What to DO with them , which tactic suits a situation , is
 `qd-masters:master-asl-doctrine`; planning a scenario before play is `qd-masters:master-asl-scenario-analysis`;
-teaching a learner and pacing their progress is `qd-coaches:coach-asl`.
+teaching a learner and pacing their progress is `qd-coach-asl`.

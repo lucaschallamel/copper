@@ -47,4 +47,4 @@ Proactively load Use the `gd-framework:agent-creator` skill. when the task menti
 ## Cross-References
 
 - Skill: `gd-framework:agent-creator` (owns the methodologies, patterns, KPIs, and safety rules)
-- Related command: /gd-framework:agent-creator
+- Related command: /gd-framework:agent-creator-session

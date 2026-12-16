@@ -94,6 +94,6 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-agile` (agile testing and quality), `qd-coaches:coach-team` (quality culture in
-teams), `qd-smes:sme-software-engineer` (development quality practices), `qd-smes:sme-devops` (quality in
-pipelines). Specialists: `qd-smes:sme-security` (security quality assurance),
-`qd-smes:sme-performance-engineer` (performance testing).
+teams), `qd-sme-software-engineer` (development quality practices), `qd-sme-devops` (quality in
+pipelines). Specialists: `qd-sme-security` (security quality assurance),
+`qd-sme-performance-engineer` (performance testing).

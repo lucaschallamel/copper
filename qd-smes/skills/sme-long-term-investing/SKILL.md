@@ -133,11 +133,11 @@ quarterly reviews, annual planning, and market updates.
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-financial` (comprehensive wealth planning), `qd-masters:master-economist` (macro
-perspectives), `qd-smes:sme-finance` (financial analysis), `qd-coaches:coach-trading` (short-term context),
+Complementary: `qd-coach-financial` (comprehensive wealth planning), `qd-master-economist` (macro
+perspectives), `qd-smes:sme-finance` (financial analysis), `qd-coach-trading` (short-term context),
 `qd-smes:sme-risk-management` (risk frameworks). Specialists: `qd-smes:sme-swing-trading` (tactical
 opportunities), `qd-smes:sme-options-trading` (portfolio hedging), `qd-smes:sme-crypto-trading` (alternative
-assets), `qd-smes:sme-analytics` (performance measurement), `qd-masters:master-strategist` (long-term vision).
+assets), `qd-smes:sme-analytics` (performance measurement), `qd-master-strategist` (long-term vision).
 
 ## Context
 

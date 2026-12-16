@@ -126,9 +126,9 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-trading` (psychology and discipline), `qd-smes:sme-ai-trading-assistant`
-(automated systems), `qd-masters:master-economist` (macro context), `qd-smes:sme-risk-management` (risk
+Complementary: `qd-coach-trading` (psychology and discipline), `qd-smes:sme-ai-trading-assistant`
+(automated systems), `qd-master-economist` (macro context), `qd-smes:sme-risk-management` (risk
 frameworks), `qd-smes:sme-options-trading` (hedging strategies). Specialists: `qd-smes:sme-swing-trading`
-(longer timeframe context), `qd-smes:sme-crypto-trading` (24/7 market dynamics), `qd-coaches:coach-financial`
-(capital allocation), `qd-smes:sme-analytics` (performance metrics), `qd-coaches:coach-performance` (peak
+(longer timeframe context), `qd-smes:sme-crypto-trading` (24/7 market dynamics), `qd-coach-financial`
+(capital allocation), `qd-smes:sme-analytics` (performance metrics), `qd-coach-performance` (peak
 execution state).

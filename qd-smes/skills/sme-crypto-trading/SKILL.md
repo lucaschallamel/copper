@@ -148,9 +148,9 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-trading` (psychology for volatile markets), `qd-masters:master-economist` (macro
-crypto context), `qd-smes:sme-security` (blockchain security), `qd-coaches:coach-financial` (portfolio
+Complementary: `qd-coach-trading` (psychology for volatile markets), `qd-master-economist` (macro
+crypto context), `qd-smes:sme-security` (blockchain security), `qd-coach-financial` (portfolio
 allocation), `qd-smes:sme-ai-trading-assistant` (automated strategies). Specialists: `qd-smes:sme-day-trading`
 (24/7 market tactics), `qd-smes:sme-options-trading` (crypto derivatives), `qd-smes:sme-long-term-investing`
-(HODL strategies), `qd-smes:sme-risk-management` (volatility control), `qd-masters:master-strategist` (long-term
+(HODL strategies), `qd-smes:sme-risk-management` (volatility control), `qd-master-strategist` (long-term
 positioning).

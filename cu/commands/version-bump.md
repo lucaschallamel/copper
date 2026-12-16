@@ -29,19 +29,55 @@ approval.
 ## Phase 0: Pre-flight
 
 1. **Clean tree on an updated `main`**: `git status --short` is empty; `git checkout main` and
-   `git pull --ff-only`. Unrelated changes: surface them and stop.
+   `git pull --ff-only`. Unrelated changes: surface them and stop. Then
+   `uv run python -m deploy.regenerate`, so the generated tree holds this commit's scripts (steps 2
+   and 3 run them from there); non-zero: stop and report.
 2. **Tracks**: `uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/bump-version.py --check`.
    Exit 0: they agree. Exit 1: they differ, and the script refuses `major`, `minor` and `patch`; ask
    the user for an explicit `X.Y.Z` greater than every value shown.
-3. **Published `cu`**: `uv run python -m deploy.plugin check --remote` (it clones the three
+3. **Reviewed shipped changes (TD-219, TD-220)**: when `deploy/plugin/` exists, run in ONE bash
+   command (a variable does not survive into a later shell call):
+
+   ```bash
+   PATHS=$(uv run python -m deploy.plugin shipped-paths) \
+     && uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/release-coverage.py --paths $PATHS
+   ```
+
+   `shipped-paths` lists `kits/`, `deploy/plugin/assets/` and every `deploy/` module the plugin CLI
+   imports (build and publish among them) (it refuses uncommitted changes under `deploy/`, so the
+   list describes `HEAD`); when it fails, `&&` stops before the check: stop and report why, and
+   never fall back to `kits/` alone. `$PATHS` stays unquoted, so bash splits it into one argument
+   per path; the script refuses a path holding whitespace or absent from `HEAD` (exit 2), so an
+   unsplit list cannot pass as checked. The summary's last line names the path count: it must equal
+   the number of lines `shipped-paths` printed (a narrower hand-typed `--paths` checks less: rerun
+   the one command). A file renamed into a checked path, before or since the tag, is checked under
+   its earlier names too (on any branch; a rename git detects, 50% similar), and a file later
+   re-created under an old name is listed too. Without `deploy/plugin/`, run `release-coverage.py`
+   with no `--paths` (it checks `kits/`). The script lists each commit since the nearest annotated
+   `vX.Y.Z` tag that changes those paths (a merge too, when they differ from git's own merge of its
+   parents) and that no pipeline record covers (no story id in the `type(ID):` scope or the merge
+   branch, no record, `S4_CODE_REVIEW` not `completed`, or completed without the named reviewers and
+   `reviewed_commit` the pipeline validator records); version and signature commits are exempt, a
+   kit's `CHANGELOG.md` only beside that kit's own, and a commit that also changes a checked file
+   outside `kits/` never is. A `NOTE` on stderr names a covered commit made after its story's latest
+   reviewed commit: shown, never gating. Records are read as committed at `HEAD`. Coverage is per
+   story: a commit scoped to a reviewed story counts as covered even if that review did not read it.
+   Exit 0: go on. Exit 1: show the list and stop; the release waits unless the user accepts each
+   listed commit by its sha (a review clears only a commit listed `no record`, `S4 not completed` or
+   `S4 not recorded`, once its record is merged to `main`; a `no story id` commit is accepted or the
+   release waits). Rerun the same one command with one `--accept <sha>` per accepted commit until it
+   exits 0, and keep the accepted shas (the full 40 characters the script prints) and reasons for
+   the release PR body (Phase 4). Exit 2: not checked; stop and report why.
+
+4. **Published `cu`**: `uv run python -m deploy.plugin check --remote` (it clones the three
    marketplaces into a temporary folder with the user's existing git credentials, Decision Q8; never
    ask for a token). Each row reads plugin, marketplace, built version, published version, verdict;
    read the published version (the fourth column) on the `cu` row: the new version must be above it
    as well as above every track (a marketplace can be ahead of the tracks, the 4.1.0 trap). If the
    requested bump does not get there, ask the user for an explicit `X.Y.Z` that does. Exit 2: not
    checked; stop and report why. Other rows are dealt with in Phase 3.
-4. **Release date**: today, `YYYY-MM-DD`.
-5. **Release branch**: `git checkout -b release/vX.Y.Z`.
+5. **Release date**: today, `YYYY-MM-DD`.
+6. **Release branch**: `git checkout -b release/vX.Y.Z`.
 
 ## Phase 1: Mechanical bump (script)
 
@@ -104,9 +140,10 @@ stop for approval (it covers the commit, the push and the PR). Then commit
 on the commit: the commit hook formats Markdown, and a signed file it changed no longer verifies. On
 failure, stop: the user re-signs, the commit is amended, `sign_kits --check` runs again, and
 `git show --stat HEAD` is shown for a fresh approval before anything is pushed. Push the release
-branch (`git push -u origin release/vX.Y.Z`) and open the PR with the battery result in its body
-(`/cu:mr-create`). Ask for the merge only once the PR's checks are green; merge only on the user's
-explicit approval, as a merge commit, on the platform.
+branch (`git push -u origin release/vX.Y.Z`) and open the PR with the battery result and the Phase 0
+acceptances (sha and reason each) in its body (`/cu:mr-create`). Ask for the merge only once the
+PR's checks are green; merge only on the user's explicit approval, as a merge commit, on the
+platform.
 
 ## Phase 5: Tag the merge commit (GATE 2)
 
@@ -116,22 +153,56 @@ explicit approval, as a merge commit, on the platform.
    at the start of each later command, or pastes the SHA in its place; an empty value fails closed.
    `git checkout main && git pull --ff-only`, then
    `git merge-base --is-ancestor "$MERGE_SHA" origin/main`; a non-zero exit: stop and report.
-2. `git checkout "$MERGE_SHA"` (detached). There,
+2. `git checkout "$MERGE_SHA"` (detached), then `uv run python -m deploy.regenerate` (the generated
+   tree is not part of the checkout; non-zero: stop, nothing is tagged). There,
    `uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/bump-version.py --check` exits 0 at
    `X.Y.Z`, and `uv run python -m deploy.plugin check --remote` exits 0 with `cu` at `will publish`
    and no WARNING. These are the bytes the tag names: a PR merged before the release can have
    changed a kit since Phase 3. Anything else: stop and report; nothing is tagged. `main` then holds
    an untagged `X.Y.Z`: fix the cause in a follow-up PR (a kit bump and re-sign, as in Phase 3),
    leaving the tracks at `X.Y.Z`, and run this phase again on that PR's merge commit.
-3. Show the tag name and `$MERGE_SHA`; stop for approval. Then tag that commit, never an implicit
+3. Still at `$MERGE_SHA`, run the check as in Phase 0 step 3, in one bash command
+   (`PATHS=$(uv run python -m deploy.plugin shipped-paths) && ... release-coverage.py --paths $PATHS`
+   when `deploy/plugin/` exists; a failing `shipped-paths`: stop, tag nothing, and never fall back
+   to `kits/` alone; the summary's path count equals the lines `shipped-paths` printed), with one
+   `--accept <sha>` for each commit the release PR body accepted (a sha no longer listed, because
+   its story was reviewed since, is noted and ignored). Exit 0: go on. Exit 1: a commit is listed
+   for the first time: one merged after Phase 0, or the release commit itself when it changed a file
+   that is not a version or signature file (`kits/publishers.allowlist.json` after a re-sign, for
+   example), or a merge of `main` into `release/vX.Y.Z` that resolved a conflict in a checked path.
+   Show it and stop; nothing is tagged unless the user accepts it by sha. Then rerun the same one
+   command with its `--accept <sha>` added until the script exits 0, and keep its sha and reason for
+   the tag message (step 4). If the user does not accept it, nothing is tagged. Only a commit listed
+   `no record`, `S4 not completed` or `S4 not recorded` can be cleared: its story goes through the
+   pipeline to a completed S4, the record lands on `main` by a follow-up PR (tracks left at
+   `X.Y.Z`), and this phase runs again on that PR's merge commit, as in step 2. A commit listed
+   `no story id` (the release commit included) never becomes covered, and a revert does not remove
+   it from the range: it is accepted by sha, or `X.Y.Z` is not tagged. Not tagged, the release stops
+   there: `main` keeps an untagged `X.Y.Z`, nothing is published, and the commit stays listed until
+   a later release accepts it by sha; report this and stop. When the script exits 2, nothing was
+   checked: stop, report why, and tag nothing.
+4. Show the tag name and `$MERGE_SHA`; stop for approval. Then tag that commit, never an implicit
    HEAD (another PR may have merged after the release):
 
 ```bash
 git tag -a vX.Y.Z -m "COPPER vX.Y.Z - <summary>" "$MERGE_SHA"
+```
+
+Every accepted commit, the release PR body's (Phase 0) and step 3's alike, adds a
+`-m "Accepted without a pipeline record: <40-character sha> <reason>"`, so the tag is the one
+durable record of the acceptances (the PR body stays editable after the merge). Then check the local
+tag, before anything is pushed: `git cat-file -p vX.Y.Z` shows every accepted 40-character sha, and
+`git rev-parse vX.Y.Z^{commit}` equals `$MERGE_SHA`. One missing or wrong: confirm
+`git ls-remote --tags origin vX.Y.Z` prints nothing (the tag was never pushed), then
+`git tag -d vX.Y.Z` (local only), tag again with all the lines, check again. Only then push the tag,
+never a branch:
+
+```bash
 git push origin refs/tags/vX.Y.Z
 ```
 
-Push the tag only, never a branch. `git rev-parse vX.Y.Z^{commit}` equals `$MERGE_SHA`.
+A tag already pushed without an acceptance line: stop and report it; never delete or force-push a
+remote tag (a correction is a new release).
 
 ## Phase 6: Plugins (GATE 3)
 

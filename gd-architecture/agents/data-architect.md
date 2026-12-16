@@ -47,4 +47,4 @@ Proactively load Use the `gd-architecture:data-architect` skill. when the task m
 ## Cross-References
 
 - Skill: `gd-architecture:data-architect` (owns the methodologies, patterns, and KPIs)
-- Related command: /gd-architecture:data-architect
+- Related command: /gd-architecture:data-architect-session

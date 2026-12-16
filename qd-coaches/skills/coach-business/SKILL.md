@@ -97,4 +97,4 @@ Use this capability when you need expertise in:
 Complementary: `qd-coaches:coach-leadership` (execution leadership), `qd-coaches:coach-sales` (revenue engine),
 `qd-coaches:coach-innovation` (transformation), `qd-coaches:coach-executive` (executive development),
 `qd-coaches:coach-financial` (financial strategy). Specialists: `qd-coaches:coach-digital-marketing` (digital
-growth), `qd-smes:sme-data-science` (data-driven decisions).
+growth), `qd-sme-data-science` (data-driven decisions).

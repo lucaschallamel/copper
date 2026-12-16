@@ -7,6 +7,7 @@ cannot resolve (D2), decides an error on the text (D5) and has no off-switch (AC
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import shlex
@@ -17,8 +18,9 @@ from pathlib import Path
 PROTECTED = ("main", "master")
 GIT_TIMEOUT = 5  # seconds per git call; the hook entry allows 15 (D5)
 RUN = {"capture_output": True, "text": True, "timeout": GIT_TIMEOUT, "check": False}
+RUN["errors"] = "surrogateescape"  # a non-UTF-8 config byte is text, not a crash (S4)
 SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}  # host tools that run a command (S5)
-PUSHY = re.compile(r"push|send-pack")  # a command without either is never judged
+PUSHY = re.compile(r"git|push|send-pack")  # a command without any is never judged
 MAY_PUSH = re.compile(r"git\b.*\b(push|send-pack)\b", re.DOTALL)
 PUSH_WORD = re.compile(r"\bpush\b|send-pack|\$")  # after git: push, or `$SUB`
 QUOTED_HASH = re.compile(r"""['"\\]#""")  # a `#` the shell keeps as text: '#x', \#x
@@ -49,6 +51,13 @@ ARITHMETIC = re.compile(r"\(\([^()]*\)\)")
 FUNSUB = re.compile(r"\$\{[\s|]")
 UNSEEN = re.compile(r"[${}*?\[]")  # filled in by the shell after the guard looks
 OUTSIDE_CONFIG = re.compile(r"GIT_CONFIG|--config-env|include(if)?\.", re.IGNORECASE)
+# TD-209 S4: HOME or XDG_CONFIG_HOME set in the command moves the global config
+HOMES = r"\b(?:HOME|XDG_CONFIG_HOME)\b"
+SETS_HOME = re.compile(
+    rf"{HOMES}\+?=|\$\{{(?:HOME|XDG_CONFIG_HOME):?=|\b(?:read|export|declare|typeset|"
+    rf"local|readonly|printf|mapfile|readarray|unset|for)\b[^;&|\n]*(?<![\w${{]){HOMES}"
+)
+GIT_WORD = re.compile(r"(?:^|[\s;&|(`'\"])(?:\S*/)?git(?=[\s;&|)`'\"]|$)")
 GIT_VALUE = {"-c", "--namespace", "--exec-path", "--config-env", "--attr-source"}
 GIT_MOVE = {"-C", "--git-dir", "--work-tree"}
 GIT_FLAGS = {"-p", "--paginate", "-P", "--no-pager", "--bare", "--no-replace-objects"}
@@ -70,6 +79,15 @@ ROUTE_KEYS = (*CONFIG_ROUTES, "alias.", "include")  # a `git config` write that 
 GIT_KEEPS = {"status", "log", "diff", "show", "rev-parse", "ls-files", "grep", "blame"}
 GIT_KEEPS |= {"fetch", "pull", "add", "commit", "stash", "tag", "rm", "mv", "restore"}
 GIT_KEEPS |= {"merge", "revert", "cherry-pick", "apply", "describe", "reflog", "push"}
+ALIAS_DEPTH = 10  # alias chains followed before refusing (git stops loops itself)
+ALIAS_PUSH = {"!", "push", *PLUMBING_PUSH}  # an alias write naming one is refused
+# TD-209 S4: non-push git commands that only file or read text; any other git command
+# whose arguments name git push may run them (`rebase --exec`, `bisect run`,
+# `submodule foreach`, `fetch --upload-pack`) and is refused.
+TEXT_SUBS = {"commit", "tag", "notes", "log", "show", "shortlog", "stash", "merge"}
+TEXT_SUBS |= {"revert", "cherry-pick", "status", "diff", "blame", "add", "rm", "mv"}
+TEXT_SUBS |= {"restore", "describe", "rev-parse", "ls-files", "grep", "config"}
+SECTION_MOVES = {"--rename-section", "--copy-section", "rename-section", "copy-section"}
 UNRESOLVED = "its destination cannot be determined"
 MARK = "'git push'"  # left where hidden text named git push, so it still counts
 RULE = (
@@ -223,6 +241,8 @@ def _git_head(words: list[str]) -> tuple[int, dict]:
         routes = key.startswith(CONFIG_ROUTES) and "push" in words[i + 2 :]
         if name == "-c" and (routes or key.startswith("alias.")):  # an alias can push
             raise Refused(f"{UNRESOLVED} (a `-c` setting changes where it pushes)")
+        if name == "-c" and MAY_PUSH.search(value):  # `core.editor=git push ...`
+            raise Refused(f"{UNRESOLVED} (a `-c` command names git push)")
         if name == "-C" and takes:
             head["chdirs"].append(value)
         elif name in GIT_MOVE:
@@ -246,6 +266,193 @@ def _git_args(words: list[str]) -> tuple[list[str], dict] | None:
     if head["unknown"] and "push" in words[i:]:  # `--attr-source HEAD push` (S5 audit)
         raise Refused(f"{UNRESOLVED} (a git option it does not know)")
     return None
+
+
+@functools.lru_cache(maxsize=None)  # noqa: UP033 (functools.cache needs 3.9; 3.8+)
+def _builtins() -> frozenset:
+    """Git's builtins, which an alias of the same name never replaces (TD-209), less
+    the deprecated ones (`whatchanged`), which an alias does replace (git help config;
+    S5)."""
+    names = []
+    for kind in ("builtins", "deprecated"):
+        try:
+            done = subprocess.run(["git", f"--list-cmds={kind}"], **RUN)
+        except (OSError, subprocess.SubprocessError):
+            return frozenset()  # an alias is then resolved anyway: the safe side
+        if done.returncode != 0:
+            return frozenset()
+        names.append(set(done.stdout.split()))
+    return frozenset(names[0] - names[1])
+
+
+def _alias(name: str, cwd: str | None) -> str | None:
+    """The alias git runs for `git <name>` from `cwd`: `alias.<name>` (any case) or
+    `[alias "<name>"] command` (exact bytes, S5); None if unset; refused when both
+    are set and differ, or on error."""
+    plain, sub = _alias_table(cwd)
+    values = {v for v in (plain.get(name.lower()), sub.get(name)) if v is not None}
+    if len(values) > 1:
+        raise Refused(f"{UNRESOLVED} (`{name}` is defined as two aliases)")
+    return values.pop() if values else None
+
+
+def _alias_sub(value: str) -> str:
+    """The git subcommand an alias value runs (`!` for a shell alias)."""
+    if value.startswith("!"):
+        return "!"
+    try:
+        words = ["git", *shlex.split(value)]
+    except ValueError:
+        raise Refused(f"{UNRESOLVED} (an alias it cannot read)") from None
+    i, _ = _git_head(words)  # an alias may carry git options (`-p log`)
+    return words[i] if i < len(words) else ""
+
+
+def _expand(words: list[str], raw: list[str], start: int, state: dict):
+    """A git alias call as git runs it: (words, raw, None or a `!` alias's body and
+    the directories it runs in). TD-209."""
+    for _ in range(ALIAS_DEPTH):
+        i, head = _git_head(words[start:])
+        at = start + i
+        sub = words[at] if at < len(words) else ""
+        if sub and UNSEEN.search(sub):  # `git ?` becomes an alias after we look (S4)
+            raise Refused(f"{UNRESOLVED} (the git command is not visible)")
+        if not sub or sub.startswith("-") or sub == "push":
+            return words, raw, None
+        if sub in PLUMBING_PUSH or sub in _builtins():
+            return words, raw, None
+        dirs, lost = _places(state["dirs"], head["chdirs"])
+        if state["lost"] or head["lost"] or lost:  # GIT_DIR, --git-dir, -C "$D" (S4)
+            raise Refused(f"{UNRESOLVED} (`git {sub}` may be an alias elsewhere)")
+        values = {_alias(sub, d) for d in dirs}
+        if values == {None}:
+            return words, raw, None  # an external `git-<sub>`, or git's own error
+        if len(values) > 1:
+            raise Refused(f"{UNRESOLVED} (an alias that differs between directories)")
+        (value,) = values
+        if value.startswith("!"):  # git runs it with the call's words appended
+            body = " ".join([value[1:], shlex.join(words[at + 1 :])])
+            return words, raw, (body, dirs)
+        _alias_sub(value)  # unreadable quoting is refused
+        expansion = shlex.split(value)
+        words = [*words[:at], *expansion, *words[at + 1 :]]
+        raw = [*raw, *expansion]  # the alias words count as named, as typed ones do
+    raise Refused(f"{UNRESOLVED} (an alias chain longer than {ALIAS_DEPTH})")
+
+
+@functools.lru_cache(maxsize=None)  # noqa: UP033 (3.8); cleared per judge() call
+def _alias_table(cwd: str | None) -> tuple[dict, dict]:
+    """Every alias git sees from `cwd`: `alias.<name>` keyed lower-case, and the
+    subsection form `[alias "<name>"] command` keyed by its exact name (git 2.48+,
+    S5). One read for both; refused on error."""
+    args = ["git", "config", "--null", "--get-regexp", r"^alias\."]
+    try:
+        done = subprocess.run(args, cwd=cwd, **RUN)
+    except (OSError, subprocess.SubprocessError):
+        done = None
+    if done is not None and done.returncode == 1:  # none set
+        return {}, {}
+    if done is None or done.returncode != 0:
+        raise Refused(f"{UNRESOLVED} (an alias it could not read)")
+    plain, sub = {}, {}
+    for entry in done.stdout.split("\0"):
+        key, _, value = entry.partition("\n")
+        rest = key[len("alias.") :]
+        if not entry or not key.startswith("alias."):
+            continue
+        if "." not in rest:
+            plain[rest.lower()] = value
+        elif rest.rsplit(".", 1)[1].lower() == "command":  # git lower-cases the key
+            sub[rest.rsplit(".", 1)[0]] = value
+    return plain, sub
+
+
+def _pushing(cwd: str | None) -> set[str]:
+    """Names of the aliases that may push: a chain ending in push or plumbing, a value
+    naming git push or another pushing alias (`rebase --exec 'git p ...'`, S5), an
+    unreadable value, or a `!` body naming git (TD-209 indirect calls). Builtin names
+    are kept: `git Log` runs `alias.log`, git's builtin lookup is case-sensitive (S5).
+    Only a name that appears in the command counts, so an unreadable alias elsewhere
+    refuses nothing (S4)."""
+    plain, sub = _alias_table(cwd)
+    table = {**plain, **sub}
+    found: set = set()
+    while True:  # to a fixpoint: an alias naming a pushing alias pushes too
+        before = len(found)
+        for name in table:
+            if name not in found and _alias_pushes(name, table, found):
+                found.add(name)
+        if len(found) == before:
+            return found
+
+
+def _alias_pushes(name: str, table: dict, found: set) -> bool:
+    value, seen = table[name], {name}
+    while True:
+        if _names_alias(value, found):
+            return True
+        if value.startswith("!"):  # S5 re-review: `!git log` does not push
+            return re.search(r"\b(push|send-pack|http-push)\b", value) is not None
+        if MAY_PUSH.search(value) or MAY_PUSH.search(_unquoted(value)):  # S4, S5
+            return True
+        try:
+            sub = _alias_sub(value)
+        except Refused:  # unreadable: counted, so its name is never waved through
+            return True
+        if sub in ALIAS_PUSH:
+            return True
+        nxt = table.get(sub, table.get(sub.lower()))
+        if sub in _builtins() or nxt is None or sub in seen:
+            return False
+        seen.add(sub)
+        value = nxt
+
+
+def _unquoted(value: str) -> str:
+    """The words git reads from an alias value (`'g''it push'` is `git push`)."""
+    try:
+        return " ".join(shlex.split(value))
+    except ValueError:
+        return value
+
+
+ALIAS_WORD = r"(?<![\w./-]){}(?![\w./-])"
+
+
+def _names_alias(text: str, names: set) -> bool:
+    """`text` calls one of the aliases `names` (`git [-opts] <name>`), as a command
+    git runs for you would (`rebase --exec 'git p ...'`, S5)."""
+    for name in names:
+        call = r"\bgit(?:\s+-\S+)*\s+(" + ALIAS_WORD.format(re.escape(name)) + ")"
+        if any(m.group(1) not in _builtins() for m in re.finditer(call, text, re.I)):
+            return True
+    return False
+
+
+def _alias_spots(text: str, name: str) -> list:
+    """Where `name` appears as a word, in any case; the exact spelling of a builtin
+    runs the builtin, so that spot is not an alias call."""
+    found = re.finditer(ALIAS_WORD.format(re.escape(name)), text, re.I)
+    return [m for m in found if m.group(0) not in _builtins()]
+
+
+def _judge_indirect(command: str, cwd: str | None) -> None:
+    """An alias reached through text git reads later (`xargs git`, `bash -c`, `<(`):
+    judge the command again with each pushing alias name written as `git push`, so
+    every text check that refuses a hidden push refuses it too."""
+    names = [n for n in _pushing(cwd) if _alias_spots(command, n)]
+    if not names:
+        return
+    text = command  # each name becomes `git push`: no quotes, so any quoting holds
+    for name in names:
+        for m in reversed(_alias_spots(text, name)):
+            text = text[: m.start()] + "git push" + text[m.end() :]
+    try:
+        judge_command(text, cwd)
+    except Refused:
+        raise
+    except Exception:  # D5: a rewrite it cannot read is no pass
+        raise Refused(f"{UNRESOLVED} (an alias call it cannot read)") from None
 
 
 def _long(name: str, options: set[str]) -> bool:
@@ -410,7 +617,12 @@ def _places(
             return dirs, "a directory the shell fills in"
         if target.startswith("~") and home_set:  # `HOME=x; cd ~` (S7 F4)
             return dirs, "HOME is changed in the command"
-        found = {Path(d or Path.cwd()) / Path(target).expanduser() for d in dirs}
+        try:
+            found = {Path(d or Path.cwd()) / Path(target).expanduser() for d in dirs}
+        except RuntimeError:  # `~nosuchuser` (S4): no such home
+            return dirs, "a home directory that does not exist"
+        if len(found) > 64:  # S5 audit: candidates multiply with each target
+            return dirs, "too many directories to follow"
         dirs = sorted(str(d) for d in found if d.is_dir())
         if not dirs:
             return dirs, "a directory that does not exist yet"
@@ -419,11 +631,25 @@ def _places(
 
 def _track(words: list[str], state: dict) -> None:
     """What a git command changes for the segments after it (S7)."""
-    if state["rerouted"]:
-        raise Refused(f"{UNRESOLVED} (git config changed push routing earlier)")
     i, _ = _git_head(words)
     sub, rest = (words[i] if i < len(words) else ""), words[i + 1 :]
-    if sub == "config" and any(w.lower().startswith(ROUTE_KEYS) for w in rest):
+    pushes = sub == "push" or sub in PLUMBING_PUSH or (sub and sub not in _builtins())
+    if state["rerouted"] and pushes:  # S5: a later push or alias call, not every git
+        raise Refused(f"{UNRESOLVED} (git config changed push routing earlier)")
+    runs = sub not in TEXT_SUBS or (sub == "grep" and _runs_pager(rest))
+    if runs and _names_alias(" ".join(rest), _pushing(state["dirs"][0])):  # S5
+        raise Refused(f"{UNRESOLVED} (`git {sub}` may run a pushing alias)")
+    keys = [j for j, w in enumerate(rest) if w.lower().startswith("alias.")]
+    for j in keys if sub == "config" else []:  # TD-209 decision 3; every key (S5)
+        if j + 1 < len(rest) and _alias_sub(rest[j + 1]) in ALIAS_PUSH:
+            raise Refused(f"{UNRESOLVED} (it writes an alias that pushes)")
+    # S4 F2: `--rename-section x alias` makes an alias no `alias.` write names
+    if sub == "config" and SECTION_MOVES & set(rest):
+        if any(w.lower() == "alias" or w.lower().startswith("alias.") for w in rest):
+            raise Refused(f"{UNRESOLVED} (it moves a config section into alias)")
+    if sub == "config" and any(MAY_PUSH.search(w) for w in rest):  # core.editor too
+        raise Refused(f"{UNRESOLVED} (it writes a config value that names git push)")
+    if sub == "config" and _config_write(rest, ROUTE_KEYS):
         state["rerouted"] = True  # `git config alias.p push`, `push.default matching`
     elif sub == "remote" and REMOTE_WRITES & set(rest):
         state["rerouted"] = True  # `git remote set-url --push origin ...`
@@ -439,6 +665,33 @@ def _track(words: list[str], state: dict) -> None:
             state["created"].add(name)
 
 
+CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
+CONFIG_READS |= {"get", "list", "--show-origin", "--show-scope", "--name-only"}
+
+
+def _config_write(rest: list[str], keys: tuple) -> bool:
+    """`git config` arguments that set a key starting with one of `keys`: a key
+    followed by a value, not a read (`--get remote.origin.url`, S5 re-review)."""
+    if CONFIG_READS & set(rest):
+        return False
+    return any(
+        w.lower().startswith(keys) and j + 1 < len(rest) for j, w in enumerate(rest)
+    ) or any(w in ("--unset", "--unset-all", "unset") for w in rest)
+
+
+def _runs_pager(args: list[str]) -> bool:
+    """`git grep -O`, `-iOvim`, `--open=x`: a command, not a search."""
+    for arg in args:
+        if arg == "--":
+            return False
+        name = arg.split("=", 1)[0]
+        if not arg.startswith("--") and arg.startswith("-") and "O" in arg[1:]:
+            return True  # `-O`, `-iO'cmd'`: O may close a bundle (S5 audit)
+        if len(name) >= 4 and "--open-files-in-pager".startswith(name):
+            return True  # git accepts `--open=`, `--op=` (S5 audit)
+    return False
+
+
 def _judge_mention(words: list[str], raw: list[str], start, state) -> None:
     """A non-reader segment naming git and push: allowed only if understood."""
     before = {w.rsplit("/", 1)[-1] for w in words[: start or 0]}
@@ -446,7 +699,14 @@ def _judge_mention(words: list[str], raw: list[str], start, state) -> None:
         raise Refused(f"{UNRESOLVED} (a command it cannot read names git push)")
     found = _git_args(words[start:])
     if found is None and start == 0:
-        return  # a visible git command that is not push: `commit -m "#12 push"`
+        i, _ = _git_head(words)
+        sub, args = (words[i] if i < len(words) else ""), words[i + 1 :]
+        runs = sub not in TEXT_SUBS or (sub == "grep" and _runs_pager(args))
+        if runs and MAY_PUSH.search(" ".join(args)):  # S4 F1: `rebase --exec`
+            raise Refused(
+                f"{UNRESOLVED} (`git {sub}` may run a command naming git push)"
+            )
+        return  # a visible git command that only files text: `commit -m "#12 push"`
     if found is None:
         raise Refused(f"{UNRESOLVED} (git behind a command it cannot read)")
     if state["hidden"] and any(w[:1] == "#" for w in raw):
@@ -493,6 +753,8 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
     """Raise Refused unless every segment naming git and push is understood as safe."""
     if OUTSIDE_CONFIG.search(command) and re.search(r"\bgit\b", command):
         raise Refused(f"{UNRESOLVED} (git config set from the environment or a file)")
+    if SETS_HOME.search(command) and GIT_WORD.search(command):
+        raise Refused(f"{UNRESOLVED} (HOME or XDG_CONFIG_HOME is set: another config)")
     if MAY_PUSH.search(command) and ("<(" in command or ">(" in command):
         raise Refused(f"{UNRESOLVED} (a process substitution with git push in it)")
     if MAY_PUSH.search(command) and FUNSUB.search(command):  # bash 5.3 `${ cmd; }`
@@ -504,6 +766,13 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
         judge_command(span, cwd, _inherit(outer, inherited))
     state = _start(cwd, outer, inherited)
     for words, raw, piped in _segments(outer):
+        assigned = [w.split("=", 1)[1] for w in words if ASSIGNMENT.match(w)]
+        if any(MAY_PUSH.search(v) for v in assigned):  # `GIT_EDITOR="git push ..."`
+            raise Refused(
+                f"{UNRESOLVED} (a variable set in the command names git push)"
+            )
+        # S5 re-review: another user's global config, as with `HOME=`
+        as_other = {w.rsplit("/", 1)[-1] for w in words} & {"sudo", "doas", "runuser"}
         # unwrapped first: `builtin cd`, `if cd x; then`, `{ cd x; }` (S5 audit)
         words, wrapper_moved = _unwrap(words)
         if words and words[0] in ("cd", "pushd"):
@@ -518,12 +787,28 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
             )  # a subshell undoes it
             state["lost"] = state["lost"] or lost
             continue
+        start = next((i for i, w in enumerate(words) if _is_git(w)), None)
+        reader = (
+            bool(words) and words[0].rsplit("/", 1)[-1] in READERS
+        )  # S4: grep git *
+        if start is not None and not reader:  # TD-209: an alias call is what it runs
+            moved = "a wrapper changes the directory" if wrapper_moved else None
+            moved = moved or ("git runs as another user" if as_other else None)
+            alias_state = {**state, "lost": state["lost"] or moved}  # `env -C` (S4)
+            words, raw, shell = _expand(words, raw, start, alias_state)
+            if shell is not None:
+                kept = {k: state[k] for k in ("moved", "lost", "refs")}
+                body, dirs = shell
+                for here in dirs:  # git runs a `!` alias from the top level (S4 F6)
+                    top = _git(["rev-parse", "--show-toplevel"], here) or here
+                    judge_command(body, top, kept)
+                state["moved"] = True  # its body may change the branch
+                continue
         name = words[0].rsplit("/", 1)[-1] if words else ""
         mentions, carried = _mentions(raw), piped and state["fed"]
         if carried and name not in READERS:
             raise Refused(f"{UNRESOLVED} (text naming git push is piped onward)")
         state["fed"] = (mentions and name in READERS) or carried
-        start = next((i for i, w in enumerate(words) if _is_git(w)), None)
         if name in EXPANDERS and start is not None and _fed(words, raw, piped, state):
             raise Refused(f"{UNRESOLVED} (`{name}` runs git with words fed to it)")
         if start is not None and any(_renamed(t) for t in raw):
@@ -546,13 +831,18 @@ def judge(raw: str) -> str | None:
         command = (data.get("tool_input") or {}).get("command")
         if not isinstance(command, str) or not PUSHY.search(command):
             return None
+        _alias_table.cache_clear()  # config may change between calls
         judge_command(command, data.get("cwd") or None)
+        _judge_indirect(command, data.get("cwd") or None)
         return None
     except Refused as refused:
         return str(refused)
     except Exception:  # D5 (a): never let a broken guard wave a push through
         # the command alone once read: a folder named git/push-x must not refuse `ls`
-        may_push = MAY_PUSH.search(command if isinstance(command, str) else raw)
+        text = command if isinstance(command, str) else raw
+        # TD-209 S4: an alias names no push, so any text naming git counts, as the
+        # launchers' own pre-filter does
+        may_push = MAY_PUSH.search(text) or "git" in text  # `\git` too (S5)
         return "the guard could not check this command" if may_push else None
 
 

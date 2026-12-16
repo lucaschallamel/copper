@@ -105,5 +105,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-performance` (peak cognitive performance), `qd-coaches:coach-life` (academic-life
-balance), `qd-smes:sme-psychology` (learning psychology). Specialists: `qd-smes:sme-neuroscience` (brain-based
-learning), `qd-smes:sme-technical-writer` (academic-writing excellence).
+balance), `qd-sme-psychology` (learning psychology). Specialists: `qd-sme-neuroscience` (brain-based
+learning), `qd-sme-technical-writer` (academic-writing excellence).

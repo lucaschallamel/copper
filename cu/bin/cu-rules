@@ -42,7 +42,7 @@ if [ "$1" = push-guard ]; then
   key='"command":' end='"description":'  # the command, not cwd or other fields
   cmd=${input#*"$key"}
   cmd=${cmd%%"$end"*}
-  case "$cmd" in *push* | *send-pack*) ;; *) exit 0 ;; esac
+  case "$cmd" in *git* | *push* | *send-pack*) ;; *) exit 0 ;; esac  # TD-209: aliases
   rc=1  # a missing guard file is "could not run", never Python's exit 2 (S7 W3)
   if [ -f "$script" ]; then
     printf '%s' "$input" | run_isolated  # run-7 #1: as the self guard

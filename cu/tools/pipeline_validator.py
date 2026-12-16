@@ -19,11 +19,15 @@ Output: JSON to stdout
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -314,15 +318,16 @@ STAGE_EVIDENCE_RULES: dict[str, dict[str, Any]] = {
 # ---------------------------------------------------------------------------
 
 
-def _yaml_safe_load(path: Path) -> dict | None:
-    """Load YAML if pyyaml is available, else return None."""
-    try:
-        import yaml
+# Legacy S5 names run no security review; refused where the current one exists.
+LEGACY_S5 = ("S5_ARCH_SEC_COMP", "S5_REVIEW_SECURITY")
 
-        with open(path) as f:
-            return yaml.safe_load(f)
-    except ImportError:
-        return None
+
+def _yaml_safe_load(path: Path) -> dict | None:
+    """Load YAML; main() has already exited 2 if PyYAML is missing (TD-226)."""
+    import yaml
+
+    with open(path) as f:
+        return yaml.safe_load(f)
 
 
 def _find_yaml(root: Path, story_id: str) -> Path | None:
@@ -343,16 +348,24 @@ def _parse_story_frontmatter(path: Path) -> dict[str, Any]:
     text = path.read_text(encoding="utf-8")
     if not text.startswith("---"):
         return {}
-    end = text.find("---", 3)
-    if end < 0:
-        return {}
-    fm_text = text[3:end].strip()
-    try:
-        import yaml
+    # The closer is a whole `---` line: not a `---` inside a value, not `----` (TD-226 S7).
+    close = re.search(r"\n---[ \t]*\r?(\n|$)", text[3:])
+    if close is None:
+        raise ValueError(f"{path}: story frontmatter is not closed by a --- line")
+    fm_text = text[3 : 3 + close.start()].strip()
+    import yaml
 
-        return yaml.safe_load(fm_text) or {}
-    except Exception:
+    # Read as {} it was judged ("Story status is ''"); unreadable is "could not
+    # check": the __main__ guard turns this (and the unclosed case) into exit 2.
+    try:
+        data = yaml.safe_load(fm_text)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"{path}: story frontmatter does not parse: {exc}") from exc
+    if data is None:
         return {}
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: story frontmatter is not a mapping")
+    return data
 
 
 def _git_branch_exists(branch: str, root: Path) -> bool:
@@ -484,6 +497,14 @@ def verify_stage(root: Path, story_id: str, stage: str) -> ValidationResult:
         )
         return result
     result.add("stage_exists", True, f"Found {stage}")
+    if stage in LEGACY_S5 and "S5_ARCH_SEC_COMP_REVIEW" in stages:
+        result.add(
+            "stage_exists",
+            False,
+            f"{stage} is a legacy name: this record has S5_ARCH_SEC_COMP_REVIEW,"
+            " verify that (the legacy name skips the security review)",
+        )
+        return result
 
     stage_data = stages[stage]
     stage_status = stage_data.get("status", "")
@@ -1248,10 +1269,12 @@ def _is_iso_time(value: object) -> bool:
 
 
 def _default_branch(root: Path) -> str:
-    """The branch a merge lands on: what origin/HEAD names, else `main`. Not HEAD:
+    """The branch a merge lands on: the full ref origin/HEAD names, else
+    `refs/heads/main`. Not HEAD:
     on the PR branch every head is in HEAD's history (S4 F1)."""
-    code, out = _git_out(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
-    return out.strip() if code == 0 and out.strip() else "main"
+    # Full ref names: a tag named `main` would shadow a bare `main` (TD-216 S5).
+    code, out = _git_out(root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+    return out.strip() if code == 0 and out.strip() else "refs/heads/main"
 
 
 _DATE = re.compile(
@@ -1349,6 +1372,12 @@ def _check_security_review(root, story_id, stage, yaml_data, stage_data, result)
         return
     record = _mapping(yaml_data)
     branch = record.get("feature_branch") or record.get("branch") or None
+    mismatch = _branch_mismatch(root, branch) or _record_uncommitted(
+        root, story_id, stage, record, _mapping(stage_data)
+    )
+    if mismatch:
+        result.add("security_review", False, mismatch)
+        return
     try:
         spec = importlib.util.spec_from_file_location("copper_security_review", path)
         sr = importlib.util.module_from_spec(spec)
@@ -1368,11 +1397,187 @@ def _check_security_review(root, story_id, stage, yaml_data, stage_data, result)
         return
     for error in errors:
         result.add("security_review", False, error)
-    for warning in warnings:
-        result.add("security_review", True, f"not checked: {warning}", "warning")
-        result.warnings.append(f"security_review: not checked: {warning}")
+    for warning in warnings:  # each says whether it is a skipped check or advice
+        result.add("security_review", True, warning, "warning")
+        result.warnings.append(f"security_review: {warning}")
     if not errors and not warnings:
         result.add("security_review", True, "security-review evidence checked")
+    if not errors:  # a failed branch copy already fails S5; main's cannot change it
+        _check_default_branch_gate(root, story_id, result)
+
+
+# TD-216 AC1: S5 is also judged by the default branch's copy of the gate, run as a
+# child process, whenever the default branch carries one (this framework repository).
+# It runs on every S5 verify, not only when a diff touches the gate: a trigger read
+# from the record's `feature_branch` or from history let a branch, or an uncommitted
+# or generated-copy edit, skip it (S4 #1, #2). The call lives in the branch's own
+# copy, so a branch can delete it: that residual is recorded in ADR-055. The child
+# sets the guard so it does not run itself again.
+BASELINE_ENV = "COPPER_S5_BASELINE"
+GATE_DIRS = ("kits/core/tools", "kits/core/skills/security-audit")
+# Below the OpenCode plugin's 120 s cap on the whole validator call (S4 A1).
+BASELINE_TIMEOUT_S = 90
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, check=False
+    )
+
+
+def _gate_base(root: Path) -> str:
+    """As `security_review.Git.base`, restated: this check must not trust the
+    branch's `security_review.py`, the file it guards. Not `_default_branch` (US-399,
+    no origin/main fallback): S5 judges against what `security_review` reads."""
+    head = _git(root, "symbolic-ref", "-q", "refs/remotes/origin/HEAD")
+    if head.returncode == 0 and head.stdout.strip():
+        return head.stdout.decode().strip()
+    remote = _git(root, "rev-parse", "--verify", "-q", "refs/remotes/origin/main")
+    return "refs/remotes/origin/main" if remote.returncode == 0 else "refs/heads/main"
+
+
+def _branch_mismatch(root: Path, branch: str | None) -> str | None:
+    """S5 judges the checked-out commit, the code that runs (TD-216 S4 re-review
+    #1): a record naming another existing branch pointed both copies of the gate
+    at a decoy. Here, not in `security_review.py`, so weakening that file cannot
+    skip it; the default branch's copy enforces it once this is merged."""
+    if not branch:
+        return None
+    named = _git(root, "rev-parse", "--verify", "-q", f"{branch}^{{commit}}")
+    head = _git(root, "rev-parse", "--verify", "-q", "HEAD^{commit}")
+    if named.returncode or head.returncode:
+        return f"git cannot resolve the record's feature_branch {branch!r} or HEAD"
+    if named.stdout != head.stdout:
+        return (
+            f"the record's feature_branch {branch!r} is not the checked-out commit:"
+            " S5 judges the code that runs; check out the story branch and verify again"
+        )
+    return None
+
+
+def _record_uncommitted(
+    root: Path, story_id: str, stage: str, record: dict, stage_data: dict
+):
+    """The flag and the S5 evidence S5 reads are the ones committed at HEAD
+    (TD-216 S5 audit): the working copy could claim what the branch does not."""
+    import yaml
+
+    path = _find_yaml(root, story_id)
+    if path is None:
+        return f"no pipeline record for {story_id}"
+    if path.is_symlink():  # a link would read another committed record (S5 review 4)
+        return f"the pipeline record {path.name} is a symbolic link: S5 reads the file"
+    try:  # the record's own path: a linked folder on the way is not followed
+        rel = path.relative_to(root).as_posix()
+    except ValueError:
+        rel = ""
+    if not rel:  # a root reached through a link, an override naming the real path
+        try:
+            rel = path.relative_to(root.resolve()).as_posix()
+        except ValueError:
+            rel = ""
+    if not rel:  # an override outside the project: nothing to commit it in
+        return f"the pipeline record {path} is outside the project: S5 cannot check it"
+    try:
+        shown = _git(root, "show", f"HEAD:./{rel}")
+    except OSError as error:  # no git: a reason, never a traceback
+        return f"could not check S5: {error!r}"
+    try:
+        committed = yaml.safe_load(shown.stdout) if not shown.returncode else None
+    except yaml.YAMLError:
+        committed = None
+    if not isinstance(committed, dict):  # a link or an empty blob is no record
+        committed = None
+    if committed is None:
+        return f"the pipeline record {rel} is not committed at HEAD: commit it, S5 judges the tip"
+
+    def flag(data: dict):  # typed: `1 == True`, yet S5 routes on `is True`
+        value = _mapping(data.get("change_surface")).get("security_sensitive")
+        return type(value), value
+
+    tip_stage = _mapping(_mapping(committed.get("stages")).get(stage))
+    if (flag(committed), tip_stage.get("evidence")) != (
+        flag(record),
+        stage_data.get("evidence"),
+    ):
+        return (
+            f"the record's security_sensitive flag or {stage} evidence differs from"
+            " the copy committed at HEAD: commit the record, then verify"
+        )
+    return None
+
+
+def _check_default_branch_gate(root: Path, story_id: str, result) -> None:
+    if os.environ.get(BASELINE_ENV) == "1":
+        note = f"default-branch gate not run: {BASELINE_ENV}=1 (the child run; set by a caller, it is not S5 evidence)"
+        result.add("security_review", True, note, "warning")
+        result.warnings.append(f"security_review: {note}")
+        return
+    base = _gate_base(root)
+    resolved = _git(root, "rev-parse", "--verify", "-q", f"{base}^{{commit}}")
+    if resolved.returncode:
+        result.add(
+            "security_review",
+            False,
+            f"default-branch gate: git cannot resolve {base}, so the default"
+            " branch's copy of the gate cannot run",
+        )
+        return
+    gate = f"{GATE_DIRS[0]}/pipeline_validator.py"
+    commit = resolved.stdout.decode().strip()
+    if _git(root, "cat-file", "-e", f"{commit}:./{gate}").returncode != 0:
+        # An adopter: the gate is installed, not carried by its default branch.
+        result.add(
+            "security_review",
+            True,
+            f"no default-branch gate to compare ({base} has no {gate})",
+            "info",
+        )
+        return
+    error = _run_default_branch_gate(root, story_id, base, commit, gate, result)
+    if error:
+        result.add("security_review", False, f"default-branch gate ({base}): {error}")
+
+
+def _run_default_branch_gate(root, story_id, base, commit, gate, result) -> str | None:
+    """Extract the gate at `base` and run it; None when it passed."""
+    if not hasattr(tarfile, "data_filter"):
+        return "this Python's tarfile has no 'data' filter (3.11.4+): cannot extract"
+    archive = _git(root, "archive", "--format=tar", commit, *GATE_DIRS)
+    if archive.returncode != 0:
+        return f"git archive failed: {archive.stderr.decode(errors='replace')[:200]}"
+    folder = tempfile.mkdtemp(prefix="copper-s5-base-")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as tar:
+            tar.extractall(folder, filter="data")
+        proc = subprocess.run(
+            [sys.executable, "-I", str(Path(folder) / gate), "verify", story_id]
+            + ["S5_ARCH_SEC_COMP_REVIEW", "--root", str(root)],
+            capture_output=True,
+            text=True,
+            errors="replace",  # a non-UTF-8 child reply still gives a reason (S4 #6)
+            env={**os.environ, BASELINE_ENV: "1"},
+            timeout=BASELINE_TIMEOUT_S,
+            check=False,
+        )
+    except (tarfile.TarError, OSError, subprocess.TimeoutExpired) as error:
+        return f"could not run it: {error}"
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    if proc.returncode == 0:
+        result.add("security_review", True, f"default-branch gate ({commit}) passed")
+        return None
+    try:
+        errors = json.loads(proc.stdout).get("errors") or []
+    except (ValueError, AttributeError):  # not JSON, or JSON that is not an object
+        errors = []
+    if proc.returncode == 1 and errors:
+        return "; ".join(str(e) for e in errors)
+    tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or [""]
+    hint = ""
+    if proc.returncode == 2:
+        hint = " (it runs with python -I: PyYAML must be in the interpreter's own site-packages, not the user site)"
+    return f"could not check (exit {proc.returncode}): {tail[0][:200]}{hint}"
 
 
 _CHECK_DISPATCH = {
@@ -1400,6 +1605,18 @@ _CHECK_DISPATCH = {
 
 
 def main():
+    # Without PyYAML every record reads as unparseable, a false FAIL (TD-226):
+    # say it could not check. Stderr, which the OpenCode plugin shows on exit 2.
+    try:
+        import yaml  # noqa: F401
+    except ImportError:
+        print(
+            "pipeline_validator: PyYAML is needed to read pipeline records and story "
+            "frontmatter; run it with a Python that has PyYAML installed",
+            file=sys.stderr,
+        )
+        sys.exit(2)
+
     args = sys.argv[1:]
     if not args:
         print(

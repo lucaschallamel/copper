@@ -125,5 +125,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `gd-devops:cicd-builder`, `gd-devops:iac-automation-engineer`, `gd-devops:resource-monitor`,
-`gd-architecture:system-architect`, `gd-security:security-analyzer`. Workflow: Infrastructure Design -> Deployment
+`gd-system-architect`, `gd-security-analyzer`. Workflow: Infrastructure Design -> Deployment
 Operations -> Monitoring Setup; CI/CD -> Automated Deployment -> Incident Response.

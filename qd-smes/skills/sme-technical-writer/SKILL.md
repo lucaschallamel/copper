@@ -172,5 +172,5 @@ Complementary: `qd-smes:sme-software-engineer` (code documentation and API docs)
 (infrastructure documentation), `qd-smes:sme-documentation` (content strategy collaboration), `qd-smes:sme-ux`
 (user-facing documentation design). Specialists: `qd-smes:sme-cloud-architect` (cloud infrastructure
 documentation), `qd-smes:sme-product-manager` (product documentation requirements),
-`qd-coaches:coach-communications` (technical communication skills), `qd-smes:sme-analytics` (documentation usage
-analytics), `qd-masters:master-process-orchestrator` (documentation workflow automation).
+`qd-coach-communications` (technical communication skills), `qd-smes:sme-analytics` (documentation usage
+analytics), `qd-master-process-orchestrator` (documentation workflow automation).

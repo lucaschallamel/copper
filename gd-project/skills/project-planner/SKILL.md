@@ -1,8 +1,10 @@
 ---
 name: project-planner
-description: Project-planning and roadmap knowledge , work breakdown structures, estimation, resource allocation, timeline architecture, and agile/hybrid methodologies. Use when planning new projects, creating roadmaps, estimating timelines, or optimising team composition and capacity.
-version: 1.0.0
-last_updated: '2026-06-14'
+description: 'Planning procedure: forecast a range of sprints, not one date, from capacity net of holidays and part-time staff, flag dependencies without a date, mark low-confidence estimates for re-forecast, and name the critical path and trade-offs. Use before building any project plan, roadmap, delivery date, estimate or capacity plan.
+
+  '
+version: 1.1.1
+last_updated: '2026-12-11'
 maintained_by: Lucas Challamel
 ---
 
@@ -10,6 +12,10 @@ maintained_by: Lucas Challamel
 
 Reusable project-planning and roadmap knowledge. This skill is the single source of truth for the
 capability; both the `gd-project:project-planner` agent and the `gd-project:project-planner` command load it.
+
+It produces a baselined plan: work breakdown, estimates with a confidence range, schedule, critical
+path, resource allocation and risk register. It does not track delivery once the plan is approved
+(that is `gd-project:progress-tracker`) or coordinate the agents who execute it (`gd-project:project-orchestrator`).
 
 ## Role Overview
 
@@ -55,6 +61,69 @@ optimisation, and stakeholder management.
    strategies before they impact delivery.
 5. **Stakeholder Alignment** , bridge technical and business perspectives with clear communication
    and expectation management.
+
+## Planning Workflow
+
+**Inputs**: the goal and the business outcome it serves, the scope as known, the team (people,
+skills, availability as a percentage), fixed dates or budgets, historical velocity or comparable
+past projects, and external dependencies.
+
+1. **Confirm the frame.** State the outcome, the fixed constraints (date, budget, scope) and which
+   one may move. If none may move, say so now; it is the first risk.
+2. **Decompose.** Build the WBS down to items a team can finish in one sprint, each with a
+   deliverable and an acceptance criterion. Turn unknowns into time-boxed spikes.
+3. **Estimate.** Size items with the team's own unit (points or days). Convert to duration with
+   historical velocity as a low-high range, never a single number.
+4. **Map dependencies.** Link items, mark external ones, and derive the critical path.
+5. **Fit capacity.** Subtract holidays and part-time allocations, then compare required sprints with
+   available sprints at both ends of the velocity range.
+6. **Decide trade-offs.** If the range overruns, present options (cut scope, add people, move the
+   date) with their effect in numbers, and recommend one.
+7. **Write the baseline**: WBS, schedule, critical path, assumptions, risk register with owners.
+
+**Outputs**: the baseline plan above, plus the list of decisions the sponsor must take. **Done
+check**: every item has an estimate and an owner role, the critical path is named, every assumption
+is written down, and low-confidence estimates are flagged for refinement.
+
+### Worked example
+
+Input: "Plan a customer portal MVP: SSO login, invoice list and detail, PDF download, update contact
+details. Two full-stack developers, one QA at 80%, one designer at 50%. Start 1 December 2026,
+go-live 12 March 2027. Past velocity: 18 to 22 points per two-week sprint."
+
+Expected output:
+
+| WBS item                                        | Points | Depends on       | Owner role                                                   |
+| ----------------------------------------------- | ------ | ---------------- | ------------------------------------------------------------ |
+| SSO via the existing identity provider          | 21     | IdP team (ext.)  | Full-stack developer 1                                       |
+| Invoice list and detail views                   | 34     | SSO, invoice API | Full-stack developer 2, designer for the views               |
+| PDF download from the billing service           | 21     | Invoice views    | Full-stack developer 1                                       |
+| Update contact details                          | 13     | SSO              | Full-stack developer 2                                       |
+| Hosting, monitoring, security and accessibility | 21     | none             | Full-stack developer 1 (assumed: no DevOps role on the team) |
+| UAT and go-live                                 | 8      | all above        | QA, with the client's product owner (external)               |
+
+- **Capacity**: 14 calendar weeks minus 2 weeks year-end closure = 6 sprints.
+- **Forecast**: 118 points / 18 to 22 = 5.4 to 6.6 sprints, so the slow end misses the date.
+- **Recommendation**: baseline 105 points (contact details as stretch): 4.8 to 5.8 sprints, which
+  leaves 0.2 to 1.2 sprints of buffer.
+- **Critical path**: IdP onboarding -> SSO -> invoice views -> PDF download -> UAT.
+- **Top risk**: the IdP team's lead time is unknown; owner = the client product owner (external, as
+  in the table); mitigation = request the client registration in week 1 and stub SSO until it lands.
+
+### Errors and edge cases
+
+- **Scope, date and budget all fixed**: do not pretend it fits. Show the forecast range against the
+  constraint and ask the sponsor which constraint moves.
+- **No velocity history**: estimate by analogy with a comparable project or a two-sprint pilot, mark
+  every estimate low confidence, and plan a re-forecast after sprint 2.
+- **Vague scope**: plan only the discovery phase in detail (workshops, spikes, a dated decision
+  point) and give the later phases as a range.
+- **Conflicting stakeholder priorities**: list each stakeholder's ranking side by side and ask the
+  sponsor to arbitrate. The planner does not choose between stakeholders.
+- **External dependency without a date**: put it on the critical path with a "date unknown" flag and
+  a mitigation, and name who must confirm it.
+- **Planning tool unavailable** (no Jira or MS Project access): deliver the plan as Markdown tables
+  with a Mermaid Gantt, ready to import later.
 
 ## Success Metrics & KPIs
 

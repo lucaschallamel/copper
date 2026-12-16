@@ -50,4 +50,4 @@ Proactively load Use the `gd-devops:deployment-ops-manager` skill. when the task
 
 - Skill: `gd-devops:deployment-ops-manager` (owns the methodologies, patterns, KPIs, and safety
   rules)
-- Related command: /gd-devops:deployment-ops-manager
+- Related command: /gd-devops:deployment-ops-manager-session

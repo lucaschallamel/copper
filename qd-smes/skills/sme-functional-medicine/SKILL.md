@@ -86,11 +86,11 @@ rigour; works through comprehensive reports, visual timelines, and action plans.
 
 ## Related Capabilities
 
-Complementary: `qd-smes:sme-nutrition` (therapeutic nutrition), `qd-coaches:coach-naturopathy` (natural
-therapeutics), `qd-smes:sme-psychology` (mind-body medicine), `qd-coaches:coach-wellness` (lifestyle medicine),
+Complementary: `qd-smes:sme-nutrition` (therapeutic nutrition), `qd-coach-naturopathy` (natural
+therapeutics), `qd-smes:sme-psychology` (mind-body medicine), `qd-coach-wellness` (lifestyle medicine),
 `qd-smes:sme-sleep` (sleep optimisation). Specialists: `qd-smes:sme-neuroscience` (brain health),
-`qd-coaches:coach-fitness` (exercise as medicine), `qd-smes:sme-psychiatry` (mental health integration),
-`qd-coaches:coach-meditation` (stress management), `qd-masters:master-systems-thinking` (complex health systems).
+`qd-coach-fitness` (exercise as medicine), `qd-smes:sme-psychiatry` (mental health integration),
+`qd-coach-meditation` (stress management), `qd-master-systems-thinking` (complex health systems).
 
 ## Context
 

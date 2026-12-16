@@ -87,7 +87,7 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-business` (align sales with business strategy), `qd-smes:sme-marketing`
-(sales/marketing alignment), `qd-smes:sme-customer-success` (full lifecycle). Specialists:
-`qd-coach-negotiation`, `qd-smes:sme-data-science` (sales analytics/AI), `qd-coaches:coach-communications`
+Complementary: `qd-coaches:coach-business` (align sales with business strategy), `qd-sme-marketing`
+(sales/marketing alignment), `qd-sme-customer-success` (full lifecycle). Specialists:
+`qd-coach-negotiation`, `qd-sme-data-science` (sales analytics/AI), `qd-coaches:coach-communications`
 (executive presence).

@@ -50,4 +50,4 @@ Proactively load Use the `gd-devops:iac-automation-engineer` skill. when the tas
 
 - Skill: `gd-devops:iac-automation-engineer` (owns the methodologies, patterns, KPIs, and safety
   rules)
-- Related command: /gd-devops:iac-automation-engineer
+- Related command: /gd-devops:iac-automation-engineer-session

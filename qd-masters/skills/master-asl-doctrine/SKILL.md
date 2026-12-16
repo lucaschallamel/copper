@@ -76,5 +76,5 @@ usable.
 
 This skill decides HOW to fight. What the rules permit is `qd-masters:master-asl-rules`; planning a specific
 scenario before play is `qd-masters:master-asl-scenario-analysis`; teaching and pacing a learner is
-`qd-coaches:coach-asl`. General strategic method beyond this game is `qd-masters:master-strategist` , this skill is
+`qd-coach-asl`. General strategic method beyond this game is `qd-masters:master-strategist` , this skill is
 the named game's craft, as `qd-masters:master-chess` is for chess.

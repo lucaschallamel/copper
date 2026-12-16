@@ -48,4 +48,4 @@ Proactively load Use the `gd-quality:requirements-validator` skill. when the tas
 
 - Skill: `gd-quality:requirements-validator` (owns the 8-step cycle, methodologies, and safety
   rules)
-- Related command: /gd-quality:requirements-validator
+- Related command: /gd-quality:requirements-validator-session

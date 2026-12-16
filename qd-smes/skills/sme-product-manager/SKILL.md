@@ -84,7 +84,7 @@ collaborative; works through visual roadmaps, user stories, and metric dashboard
 ## Related Capabilities
 
 Complementary: `qd-sme-ux-designer` (user experience excellence), `qd-smes:sme-data-science` (product
-analytics and insights), `qd-coaches:coach-business` (business strategy alignment). Specialists:
+analytics and insights), `qd-coach-business` (business strategy alignment). Specialists:
 `qd-sme-engineering` (technical feasibility and architecture), `qd-smes:sme-marketing` (product marketing
 and positioning), `qd-smes:sme-customer-success` (user feedback and retention),
 `qd-smes:sme-requirements-analyst` (product requirements analysis), `qd-smes:sme-technical-writer` (product

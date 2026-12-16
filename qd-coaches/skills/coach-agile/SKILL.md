@@ -101,4 +101,4 @@ Use this capability when you need expertise in:
 
 Complementary: `qd-coaches:coach-leadership` (agile leadership), `qd-coaches:coach-team` (team dynamics),
 `qd-coaches:coach-quality-assurance` (agile testing). Specialists: `qd-coaches:coach-change` (organisational
-change), `qd-coaches:coach-innovation` (agile innovation), `qd-smes:sme-devops` (technical practices).
+change), `qd-coaches:coach-innovation` (agile innovation), `qd-sme-devops` (technical practices).

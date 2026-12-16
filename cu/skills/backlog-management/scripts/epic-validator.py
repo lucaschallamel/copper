@@ -25,7 +25,8 @@ Usage:
 Exit Codes:
   0 - All validations passed
   1 - Validation failures detected
-  2 - Usage/syntax error, or tools/status-vocabulary.json unreadable
+  2 - Usage/syntax error, tools/status-vocabulary.json unreadable, or PyYAML
+      not installed (could not check, TD-226)
 
 Author: COPPER framework
 Version: 1.2.0 (generic adaptation)
@@ -41,7 +42,7 @@ from typing import Any
 
 try:
     import yaml  # type: ignore
-except ModuleNotFoundError:
+except ImportError:  # a broken install too: say it could not check (TD-226)
     yaml = None
 
 
@@ -152,56 +153,7 @@ def extract_yaml_frontmatter(file_path: Path) -> dict[str, Any] | None:
 
         yaml_text = yaml_match.group(1)
 
-        # Parse YAML
-        if yaml is not None:
-            return yaml.safe_load(yaml_text)
-
-        parsed: dict[str, Any] = {}
-        current_key = None
-        array_mode = False
-        array_items: list[str] = []
-
-        for line in yaml_text.split("\n"):
-            line = line.rstrip()
-
-            if line.strip().startswith("#") or not line.strip():
-                continue
-
-            if line.strip().startswith("- ") and array_mode:
-                array_items.append(line.strip()[2:].strip().strip("\"'"))
-                continue
-
-            if ":" in line and not line.startswith(" "):
-                if array_mode and current_key:
-                    parsed[current_key] = array_items
-                    array_mode = False
-                    array_items = []
-
-                key, value = line.split(":", 1)
-                key = key.strip()
-                value = value.strip()
-                current_key = key
-
-                if not value:
-                    array_mode = True
-                elif value.startswith("[") and value.endswith("]"):
-                    inner = value[1:-1].strip()
-                    parsed[key] = [
-                        item.strip().strip("\"'")
-                        for item in inner.split(",")
-                        if item.strip()
-                    ]
-                elif value.lower() in {"true", "false"}:
-                    parsed[key] = value.lower() == "true"
-                elif value.replace(".", "", 1).isdigit():
-                    parsed[key] = float(value) if "." in value else int(value)
-                else:
-                    parsed[key] = value.strip("\"'")
-
-        if array_mode and current_key:
-            parsed[current_key] = array_items
-
-        return parsed
+        return yaml.safe_load(yaml_text)
 
     except Exception as e:
         print(
@@ -1058,6 +1010,15 @@ Examples:
     )
 
     args = parser.parse_args()
+
+    # A partial YAML reader gave false results (TD-226): say it could not check.
+    if yaml is None:
+        print(
+            "FATAL: PyYAML is needed to read epic frontmatter; run it with a "
+            "Python that has PyYAML installed",
+            file=sys.stderr,
+        )
+        sys.exit(2)
 
     # Validate each file
     results = []

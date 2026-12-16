@@ -126,6 +126,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-architecture:data-architect`, `gd-architecture:system-architect`, `gd-security:security-analyzer`,
+Complementary: `gd-architecture:data-architect`, `gd-architecture:system-architect`, `gd-security-analyzer`,
 `gd-architecture:api-designer`. Workflow: Data Architecture -> Schema Design -> Performance Optimisation;
 Migration -> Schema Design -> Deployment.

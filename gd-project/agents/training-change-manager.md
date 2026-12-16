@@ -45,4 +45,4 @@ Proactively load Use the `gd-project:training-change-manager` skill. when the ta
 ## Cross-References
 
 - Skill: `gd-project:training-change-manager` (owns the methodologies, frameworks, and KPIs)
-- Related command: /gd-project:training-change-manager
+- Related command: /gd-project:training-change-manager-session

@@ -111,8 +111,8 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-smes:sme-marketing` (content marketing alignment), `qd-smes:sme-ux` (content design
-partnership), `qd-smes:sme-seo` (search-optimised content), `qd-coaches:coach-communications` (strategic
+partnership), `qd-smes:sme-seo` (search-optimised content), `qd-coach-communications` (strategic
 messaging), `qd-smes:sme-psychology` (persuasive content psychology). Specialists: `qd-smes:sme-documentation`
-(technical content), `qd-coaches:coach-digital-marketing` (content distribution),
-`qd-masters:master-systems-thinking` (content ecosystems), `qd-smes:sme-analytics` (content performance),
-`qd-coaches:coach-innovation` (content innovation).
+(technical content), `qd-coach-digital-marketing` (content distribution),
+`qd-master-systems-thinking` (content ecosystems), `qd-smes:sme-analytics` (content performance),
+`qd-coach-innovation` (content innovation).

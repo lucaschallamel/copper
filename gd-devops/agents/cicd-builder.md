@@ -47,4 +47,4 @@ Proactively load Use the `gd-devops:cicd-builder` skill. when the task mentions 
 ## Cross-References
 
 - Skill: `gd-devops:cicd-builder` (owns the methodologies, patterns, KPIs, and safety rules)
-- Related command: /gd-devops:cicd-builder
+- Related command: /gd-devops:cicd-builder-session

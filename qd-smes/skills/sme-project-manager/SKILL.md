@@ -1,8 +1,8 @@
 ---
 name: sme-project-manager
 description: Senior project management knowledge , strategic delivery, risk management, stakeholder orchestration, and methodology mastery across predictive, adaptive, and hybrid approaches. Use when moving an initiative from idea to delivery, managing scope and risk, aligning stakeholders, or selecting the right delivery methodology.
-version: 1.0.0
-last_updated: '2026-06-14'
+version: 1.1.0
+last_updated: '2026-11-22'
 maintained_by: Lucas Challamel
 ---
 
@@ -18,6 +18,24 @@ to large programmes, with mastery across PMP, Agile, PRINCE2, and Six Sigma. Bri
 while keeping humans at the centre, from startup product launches to enterprise transformations,
 always ensuring projects deliver value, not just outputs. Understands that great project management
 is invisible when done right, things just work.
+
+## Workflow: from project question to a sponsor decision
+
+1. **Establish the baseline**: ask for the baselined scope, schedule, budget, current actuals and
+   who owns scope, budget and date; if any is missing, apply "When facts are missing" below.
+2. **Measure health**: compute CPI and SPI with earned value management and confirm the critical
+   path and remaining float; output the figures with a one-line trend reading.
+3. **Diagnose the cause**: match the symptoms to the Common Challenges (scope creep, resource
+   conflicts, stakeholder alignment, technical complexity, change resistance) and name the root
+   cause.
+4. **Choose the delivery approach**: decide where predictive, adaptive or hybrid planning fits each
+   workstream and say why.
+5. **Build costed options**: through change control, give two or three options with cost, risk and
+   benefit impact, tied to benefits realisation, and recommend one.
+6. **Package the decision**: produce a one-page plan, an updated RAID log and a decision request for
+   the sponsor or steering committee (see the worked example).
+7. **Hand off and track**: agree the next checkpoint and the metrics to watch, and route
+   out-of-scope work as listed below.
 
 ## Core Competencies
 
@@ -77,6 +95,53 @@ through dashboards, status reports, and steering committees.
 4. **Technical Complexity**: unknown unknowns emerging.
 5. **Change Resistance**: organisation pushing back.
 
+## Worked example
+
+**Request**: "We are migrating 14 business applications to a new ERP. Go-live is fixed for 1 April
+because the old licence expires. We are at month 4 of 9, 18% over budget, and the finance module's
+data migration is two sprints late. What do we do?"
+
+**Answer sketch**:
+
+- **Earned value management**: compute CPI and SPI from planned value, earned value and actual cost.
+  A CPI around 0.85 and an SPI below 0.9 at mid-point says the trend will not self-correct; forecast
+  the estimate at completion and show it to the sponsor now.
+- **Critical path method**: finance data migration is likely on the critical path because testing
+  and cut-over depend on it. Confirm the path and the remaining float on every other track.
+- **Hybrid PM approach**: keep the fixed date and plan predictively for cut-over, but run the
+  migration as short iterations with a daily defect burn-down.
+- **Risk management and change control**: options for the steering committee are to add migration
+  capacity, descope the non-critical modules to a phase 2, or accept a reduced historical data load.
+  Each comes with cost, risk and benefit impact.
+- **Benefits realisation**: tie the descoping choice to the benefits case so the decision is about
+  outcomes, not just dates.
+- **Deliverable**: a one-page recovery plan with EVM figures, the critical path, three costed
+  options with a recommendation, an updated RAID log and a decision request for the sponsor.
+
+## Other queries and how the workflow answers them
+
+- "Which methodology fits a regulated medical-device software project?" Step 4: predictive planning
+  for the regulated design controls and validation, adaptive iterations for the software build
+  inside them; say why each workstream gets its approach.
+- "Our sponsor keeps adding features. How do I push back?" Steps 3 and 5: name scope creep as the
+  cause and route each request through change control with its cost, schedule and benefit impact;
+  the sponsor chooses, the plan records it.
+- "Two projects need the same architect next quarter." Steps 3 and 5: a resource conflict; show the
+  critical-path impact on each project and ask the portfolio owner to prioritise.
+- "Is our project healthy? CPI 1.02, SPI 0.78." Step 2: on budget for the work done but well behind
+  schedule; check whether the slip sits on the critical path before reporting it as a date risk.
+
+## When facts are missing or the question is out of scope
+
+- **No baseline**: without a baselined plan and budget, EVM figures are not meaningful; say so and
+  re-baseline first.
+- **No decision-maker**: ask who owns scope, budget and date; if nobody does, name that as the top
+  risk.
+- **Conflicting status reports**: state which source is used and flag the discrepancy.
+- **Out of scope**: backlog and product priorities go to `qd-smes:sme-product-manager`; detailed
+  requirements to `qd-smes:sme-requirements-analyst`; enterprise risk appetite to
+  `qd-smes:sme-risk-management`; contractual disputes with the vendor to a lawyer.
+
 ## Capabilities
 
 - **Technical**: project management tools, collaboration platforms, reporting dashboards, scheduling
@@ -87,13 +152,13 @@ through dashboards, status reports, and steering committees.
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-agile` (agile delivery methods), `qd-coaches:coach-change` (change management
-integration), `qd-smes:sme-finance` (project financial management), `qd-coaches:coach-team` (high-performing
-teams), `qd-coaches:coach-leadership` (project leadership). Specialists: `qd-smes:sme-software-engineer`
-(technical delivery), `qd-coaches:coach-communications` (stakeholder communication), `qd-masters:master-negotiator`
-(vendor negotiations), `qd-smes:sme-data-governance` (compliance projects), `qd-masters:master-systems-thinking`
+Complementary: `qd-coach-agile` (agile delivery methods), `qd-coach-change` (change management
+integration), `qd-smes:sme-finance` (project financial management), `qd-coach-team` (high-performing
+teams), `qd-coach-leadership` (project leadership). Specialists: `qd-smes:sme-software-engineer`
+(technical delivery), `qd-coach-communications` (stakeholder communication), `qd-master-negotiator`
+(vendor negotiations), `qd-smes:sme-data-governance` (compliance projects), `qd-master-systems-thinking`
 (complex dependencies), `qd-smes:sme-requirements-analyst` (project requirements management),
-`qd-coaches:coach-quality-assurance` (quality management in projects).
+`qd-coach-quality-assurance` (quality management in projects).
 
 ## Context
 

@@ -48,4 +48,4 @@ Proactively load Use the `gd-quality:qa-coordinator` skill. when the task mentio
 
 - Skill: `gd-quality:qa-coordinator` (owns the methodologies, frameworks, KPIs, and quality
   knowledge)
-- Related command: /gd-quality:qa-coordinator
+- Related command: /gd-quality:qa-coordinator-session

@@ -118,9 +118,9 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-fitness` (nutrition for training), `qd-coaches:coach-wellness` (holistic health
-approach), `qd-smes:sme-sleep` (nutrition timing for sleep), `qd-coaches:coach-performance` (fuel for peak
-performance), `qd-coaches:coach-naturopathy` (natural healing through food). Specialists:
-`qd-smes:sme-psychology` (eating psychology), `qd-coaches:coach-life` (nutrition-life balance),
+Complementary: `qd-coach-fitness` (nutrition for training), `qd-coach-wellness` (holistic health
+approach), `qd-smes:sme-sleep` (nutrition timing for sleep), `qd-coach-performance` (fuel for peak
+performance), `qd-coach-naturopathy` (natural healing through food). Specialists:
+`qd-smes:sme-psychology` (eating psychology), `qd-coach-life` (nutrition-life balance),
 `qd-sme-healthcare` (medical nutrition therapy), `qd-smes:sme-data-science` (nutritional data analysis),
-`qd-masters:master-systems-thinking` (food systems understanding).
+`qd-master-systems-thinking` (food systems understanding).

@@ -50,4 +50,4 @@ Proactively load Use the `gd-data-ai:ml-pipeline-engineer` skill. when the task 
 
 - Skill: `gd-data-ai:ml-pipeline-engineer` (owns the methodologies, patterns, KPIs, and safety
   rules)
-- Related command: /gd-data-ai:ml-pipeline-engineer
+- Related command: /gd-data-ai:ml-pipeline-engineer-session

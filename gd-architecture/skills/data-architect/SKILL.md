@@ -150,6 +150,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-architecture:system-architect`, `gd-architecture:database-schema-designer`, `gd-security:security-analyzer`,
+Complementary: `gd-architecture:system-architect`, `gd-architecture:database-schema-designer`, `gd-security-analyzer`,
 `gd-architecture:api-designer`. Workflow: Requirements -> Data Architecture -> Schema Design; Data Platform ->
 API Design -> Performance.

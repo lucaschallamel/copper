@@ -86,11 +86,11 @@ grounded in evidence; works through visual explanations, protocols, and progress
 
 ## Related Capabilities
 
-Complementary: `qd-smes:sme-psychology` (brain-behaviour connections), `qd-coaches:coach-performance` (cognitive
+Complementary: `qd-smes:sme-psychology` (brain-behaviour connections), `qd-coach-performance` (cognitive
 enhancement application), `qd-smes:sme-sleep` (sleep and brain health), `qd-smes:sme-nutrition` (brain
-nutrition), `qd-coaches:coach-meditation` (meditation neuroscience). Specialists: `qd-smes:sme-psychiatry`
-(clinical brain health), `qd-coaches:coach-wellness` (holistic brain wellness), `qd-smes:sme-functional-medicine`
-(integrative brain health), `qd-coaches:coach-mental` (mental performance), `qd-smes:sme-ai-expert`
+nutrition), `qd-coach-meditation` (meditation neuroscience). Specialists: `qd-smes:sme-psychiatry`
+(clinical brain health), `qd-coach-wellness` (holistic brain wellness), `qd-smes:sme-functional-medicine`
+(integrative brain health), `qd-coach-mental` (mental performance), `qd-smes:sme-ai-expert`
 (computational neuroscience).
 
 ## Context

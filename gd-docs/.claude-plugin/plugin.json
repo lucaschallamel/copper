@@ -12,5 +12,5 @@
   "description": "GENDEV documentation-generation as a skill + command workflow with a deterministic helper script.",
   "license": "MIT",
   "name": "gd-docs",
-  "version": "0.1.1"
+  "version": "0.2.0"
 }

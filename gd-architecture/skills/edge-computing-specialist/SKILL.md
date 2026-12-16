@@ -126,6 +126,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-architecture:system-architect`, `gd-security:security-analyzer`, `gd-architecture:data-architect`. Workflow: IoT
+Complementary: `gd-architecture:system-architect`, `gd-security-analyzer`, `gd-architecture:data-architect`. Workflow: IoT
 Planning -> Firmware Development -> Testing -> Deployment; Edge AI Training -> Model Optimisation ->
 Device Deployment.

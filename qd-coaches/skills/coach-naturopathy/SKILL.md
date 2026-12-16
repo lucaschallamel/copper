@@ -88,5 +88,5 @@ Use this capability when you need expertise in:
 ## Related Capabilities
 
 Complementary: `qd-coaches:coach-life` (health goals with life vision), `qd-coaches:coach-performance` (align health
-with performance), `qd-smes:sme-nutrition` (therapeutic nutrition protocols). Specialists:
-`qd-coaches:coach-fitness` (exercise prescription), `qd-smes:sme-sleep` (sleep optimisation).
+with performance), `qd-sme-nutrition` (therapeutic nutrition protocols). Specialists:
+`qd-coaches:coach-fitness` (exercise prescription), `qd-sme-sleep` (sleep optimisation).

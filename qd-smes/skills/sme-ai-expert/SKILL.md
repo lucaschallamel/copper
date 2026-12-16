@@ -123,7 +123,7 @@ Use this capability when you need expertise in:
 
 Complementary: `qd-smes:sme-data-science` (data science foundation), `qd-smes:sme-ml-engineer` (ML engineering
 and deployment), `qd-smes:sme-data-engineer` (data infrastructure), `qd-smes:sme-cloud-architect` (AI
-infrastructure at scale), `qd-coaches:coach-innovation` (AI-driven innovation). Specialists:
+infrastructure at scale), `qd-coach-innovation` (AI-driven innovation). Specialists:
 `qd-smes:sme-robotics` (embodied AI systems), `qd-smes:sme-security` (AI security and adversarial defence),
 `qd-smes:sme-legal-tech` (AI governance and compliance), `qd-smes:sme-psychology` (human-AI interaction),
-`qd-masters:master-systems-thinking` (complex AI systems).
+`qd-master-systems-thinking` (complex AI systems).

@@ -86,12 +86,12 @@ strategies, data dashboards, and culture playbooks.
 
 ## Related Capabilities
 
-Complementary: `qd-coaches:coach-leadership` (leadership development programmes), `qd-coaches:coach-corporate`
-(organisational effectiveness), `qd-smes:sme-psychology` (behavioural insights), `qd-coaches:coach-team` (team
-effectiveness), `qd-coaches:coach-communications` (internal communications). Specialists:
+Complementary: `qd-coach-leadership` (leadership development programmes), `qd-coach-corporate`
+(organisational effectiveness), `qd-smes:sme-psychology` (behavioural insights), `qd-coach-team` (team
+effectiveness), `qd-coach-communications` (internal communications). Specialists:
 `qd-smes:sme-legal-tech` (employment law and compliance), `qd-smes:sme-data-science` (people analytics),
-`qd-coaches:coach-business` (business partnership), `qd-smes:sme-security` (data privacy and security),
-`qd-coaches:coach-wellness` (employee wellbeing), `qd-smes:sme-requirements-analyst` (HR system requirements
+`qd-coach-business` (business partnership), `qd-smes:sme-security` (data privacy and security),
+`qd-coach-wellness` (employee wellbeing), `qd-smes:sme-requirements-analyst` (HR system requirements
 analysis).
 
 ## Context

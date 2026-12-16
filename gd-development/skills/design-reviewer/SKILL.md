@@ -137,6 +137,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-architecture:system-architect`, `gd-security:security-analyzer`, `gd-development:performance-optimizer`,
+Complementary: `gd-system-architect`, `gd-security-analyzer`, `gd-development:performance-optimizer`,
 `gd-development:code-reviewer`. Workflow: Design Creation -> Design Review -> Risk Assessment; Architecture
 Planning -> Validation -> Implementation; Security Analysis -> Design Review -> Approval.

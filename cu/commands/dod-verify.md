@@ -131,6 +131,13 @@ evidence prose is the author's own account and never verifies an AC.
 
 ### Verification Checks
 
+> **Gate status words (TD-227)**: a status read from `quality_gates` or `closure_checks` is judged
+> by its class in `quality_gate_status` of `${CLAUDE_PLUGIN_ROOT}/tools/status-vocabulary.json`
+> (`${CLAUDE_PLUGIN_ROOT}/tools/` on Claude Code), never by one spelling. The **pass class** is today `pass`,
+> `passed` or `completed`; the **not-applicable class** is today `n/a`, `not_applicable`, `skipped`,
+> `skip`, `bypassed` or `deferred`; any other word, `fail` and `pending` included, is not a pass.
+> Words are compared trimmed and case-insensitively, as the S6 check does.
+
 #### Code Quality & Implementation (when code or docs changed)
 
 | #   | Criterion                       | Verification Method                                                |
@@ -145,31 +152,31 @@ evidence prose is the author's own account and never verifies an AC.
 
 #### Testing Requirements (when tests: true)
 
-| #   | Criterion              | Verification Method                                           |
-| --- | ---------------------- | ------------------------------------------------------------- |
-| TE1 | **Unit Tests**         | Status output `quality_gates.unit_tests == passed`            |
-| TE2 | **Integration Tests**  | Status output `quality_gates.integration_tests`               |
-| TE3 | **Test Documentation** | Test file has clear test names and assertions                 |
-| TE4 | **All Tests Pass**     | Status output: every test gate in `quality_gates` is `passed` |
-| TE5 | **Edge Cases Covered** | Functional test covers declared framework counts              |
+| #   | Criterion              | Verification Method                                                                                                                                                                                                                       |
+| --- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| TE1 | **Unit Tests**         | Status output `quality_gates.unit_tests` in the pass class                                                                                                                                                                                |
+| TE2 | **Integration Tests**  | Status output `quality_gates.integration_tests` in the pass or not-applicable class                                                                                                                                                       |
+| TE3 | **Test Documentation** | Test file has clear test names and assertions                                                                                                                                                                                             |
+| TE4 | **All Tests Pass**     | Status output: every test gate (`unit_tests`, `integration_tests`, `functional_tests`) in the pass or not-applicable class (as S6); stricter than S6: at least one in the pass class, and a named gate missing from the record not a pass |
+| TE5 | **Edge Cases Covered** | Functional test covers declared framework counts                                                                                                                                                                                          |
 
 #### Documentation Standards (always)
 
-| #   | Criterion                        | Verification Method                                                                                |
-| --- | -------------------------------- | -------------------------------------------------------------------------------------------------- |
-| DS1 | **[SD] Strategic Documentation** | Command file has clear sections with purpose                                                       |
-| DS2 | **API Documentation**            | N/A for framework commands (SKIP)                                                                  |
-| DS3 | **README Updates**               | Status output `closure_checks.readme_review == passed` (an S8 field: WARN at S7, re-checked at S9) |
-| DS4 | **Code Comments**                | Complex logic explained inline in command                                                          |
-| DS5 | **CHANGELOG**                    | CHANGELOG.md entry if version bump involved                                                        |
-| DS6 | **Deliverable Completeness**     | Each AC clause cited at its `path:line` (Step 3); ticks alone do not count                         |
+| #   | Criterion                        | Verification Method                                                                                        |
+| --- | -------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| DS1 | **[SD] Strategic Documentation** | Command file has clear sections with purpose                                                               |
+| DS2 | **API Documentation**            | N/A for framework commands (SKIP)                                                                          |
+| DS3 | **README Updates**               | Status output `closure_checks.readme_review` in the pass class (an S8 field: WARN at S7, re-checked at S9) |
+| DS4 | **Code Comments**                | Complex logic explained inline in command                                                                  |
+| DS5 | **CHANGELOG**                    | CHANGELOG.md entry if version bump involved                                                                |
+| DS6 | **Deliverable Completeness**     | Each AC clause cited at its `path:line` (Step 3); ticks alone do not count                                 |
 
 #### Code Review & Quality Gates (always)
 
 | #   | Criterion             | Verification Method                                                                                                                                                                               |
 | --- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | CR1 | **Peer Review**       | Status output: S4 and S5 `completed`; `stage_reviewed_commits` has a commit for each; `stage_reviewers` names the fresh reviewer with `Verdict dictated: no`, or says `Not independent: <reason>` |
-| CR2 | **Linters Pass**      | Status output `quality_gates.lint == passed`                                                                                                                                                      |
+| CR2 | **Linters Pass**      | Status output `quality_gates.lint` in the pass class                                                                                                                                              |
 | CR3 | **Security Scan**     | N/A for docs-only commands unless `security_sensitive: true`                                                                                                                                      |
 | CR4 | **Performance Check** | N/A for framework commands (SKIP)                                                                                                                                                                 |
 

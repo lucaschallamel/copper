@@ -118,6 +118,6 @@ Use this capability when you need expertise in:
 
 ## Related Capabilities
 
-Complementary: `gd-security:security-analyzer`, `gd-development:performance-optimizer`, `gd-development:code-reviewer`,
-`gd-architecture:system-architect`. Workflow: Security Analysis -> Dependency Management -> Performance
+Complementary: `gd-security-analyzer`, `gd-development:performance-optimizer`, `gd-development:code-reviewer`,
+`gd-system-architect`. Workflow: Security Analysis -> Dependency Management -> Performance
 Optimisation; Vulnerability Detection -> Risk Assessment -> Remediation.

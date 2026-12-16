@@ -1,26 +1,48 @@
 #!/usr/bin/env python3
 """Guard against RAHAN identity drift in COPPER metadata.
 
-COPPER is the harness/framework name. RAHAN is ONLY the distribution name
-(the two-axis identity: COPPER core vs RAHAN distribution). RAHAN must never
-appear as an authoring, decider, maintainer, or IRI identity , that is drift.
+RAHAN is ONLY the distribution name; as an authoring, decider, maintainer or IRI
+identity it is drift. Flagged only in identity-metadata contexts, not in prose.
 
-This lint flags RAHAN ONLY in identity-metadata contexts where it is wrong,
-NOT in legitimate distribution-name prose. It exists because the drift recurred
-(story author fields, then codebook IRIs) and a human grep is not a durable guard.
-
-Exits non-zero if any identity-drift line is found.
-
-Usage:
-    python3 check-identity-drift.py [ROOT_DIR]
-    ROOT_DIR defaults to the repository root.
+Usage: python3 check-identity-drift.py [ROOT_DIR] (default: the repository root).
+Exit 0 clean, 1 drift or refused file symlinks, 2 the tree could not be checked.
 """
 
 from __future__ import annotations
 
+import importlib.util
+import os
 import re
 import sys
+from collections.abc import Iterator
 from pathlib import Path
+
+
+def _load_common():
+    """[SFT] Load `_gate_common.py` here by path, no `sys.path` entry (`python -P`,
+    TD-230); return the helpers this gate calls. Any failure exits 2."""
+    path = Path(os.path.realpath(__file__)).parent / "_gate_common.py"  # not `resolve`
+    try:
+        spec = importlib.util.spec_from_file_location("_gate_common", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        names = "_find_repo_root _is_intake_dir _safe _read_regular _walk_error"
+        return [getattr(module, name) for name in names.split()]
+    except KeyboardInterrupt:
+        raise  # a user interrupt is not a load failure
+    except BaseException as exc:  # noqa: BLE001 - any load failure: exit 2
+        try:  # the module's own exception may fail to print: read nothing more of it
+            reason = str.__str__(repr(exc))  # an exact `str`, never a subclass
+        except BaseException:  # noqa: BLE001
+            reason = "an exception that cannot be printed"
+        # `ascii`: `_safe` is in the module that failed; one short line, escaped.
+        msg = f"ERROR: cannot load {ascii(str(path))}: {ascii(reason[:500])}"
+        print(msg, file=sys.stderr)
+        raise SystemExit(2) from None
+
+
+# The helpers both repository gates share (TD-230).
+_find_repo_root, _is_intake_dir, _safe, _read_regular, _walk_error = _load_common()
 
 SKIP_DIRS = {
     "node_modules",
@@ -28,10 +50,17 @@ SKIP_DIRS = {
     ".serena",
     ".venv",
     "__pycache__",
+    "venv",  # TD-228: tool environments, never authored
+    ".tox",
+    ".nox",
     ".mypy_cache",
     ".pytest_cache",
     ".obsidian",
+    # Git-ignored third-party clones (TD-162): an undecodable file must not fail
+    # the closed reads (TD-222).
+    "_benchmark",
 }
+
 
 # Identity-metadata field patterns where RAHAN is a DEFECT (case-insensitive).
 # The value begins with RAHAN (optionally quoted); a trailing descriptor like
@@ -83,66 +112,148 @@ def _in_backticks(line: str, pos: int) -> bool:
     return line.count("`", 0, pos) % 2 == 1
 
 
-def scan(root: Path) -> list[tuple[Path, int, str]]:
-    hits: list[tuple[Path, int, str]] = []
-    for path in root.rglob("*"):
-        if any(part in SKIP_DIRS for part in path.parts):
-            continue
-        if not path.is_file() or path.suffix not in {
-            ".md",
-            ".ttl",
-            ".py",
-            ".yaml",
-            ".yml",
-        }:
-            continue
-        # Never scan this guard or its test (both legitimately contain the
-        # drift-shaped patterns/fixtures they exist to describe).
-        if path.name in {"check-identity-drift.py", "test_check_identity_drift.py"}:
-            continue
-        try:
-            text = path.read_text(encoding="utf-8")
-        except (UnicodeDecodeError, OSError):
-            continue
-        for n, line in enumerate(text.splitlines(), 1):
-            if _is_drift(line):
-                hits.append((path, n, line.strip()))
-    return hits
+SCANNED_SUFFIXES = {".md", ".ttl", ".py", ".yaml", ".yml"}
+# Never scanned: this guard and its test legitimately contain the drift-shaped
+# patterns and fixtures they exist to describe.
+SELF_SUFFIX = ("skills", "framework-authoring", "scripts", "check-identity-drift.py")
+SELF_TEST = ("tests", "unit", "test_check_identity_drift.py")
+# The trees that hold a copy of the guard; `build/plugins/<plugin>` is matched apart.
+SELF_TREES = {("kits", "core"), (".opencode",), (".claude",)}
 
 
-def _find_repo_root() -> Path:
-    """Walk up from this file to the repo root (the dir holding .git).
-
-    Robust to WHICH copy runs: the kits/core source and the deployed .opencode/
-    and .claude/ copies sit at different depths, so a fixed parents[N] is wrong
-    for at least one of them. Fail loud if no marker is found rather than
-    silently scanning the wrong tree.
-    """
-    here = Path(__file__).resolve()
-    for parent in here.parents:
-        if (parent / ".git").exists() or (parent / ".gitlab-ci.yml").exists():
-            return parent
-    print(
-        "ERROR: cannot find repository root (.git) from this script.", file=sys.stderr
+def _is_self(parts: tuple[str, ...]) -> bool:
+    """The guard or its test, by repository-relative path parts, not by basename, so
+    a stray file with the guard's name elsewhere is scanned (TD-228)."""
+    if parts == SELF_TEST:
+        return True
+    head = parts[: -len(SELF_SUFFIX)]
+    return parts[-len(SELF_SUFFIX) :] == SELF_SUFFIX and (
+        head in SELF_TREES or (len(head) == 3 and head[:2] == ("build", "plugins"))
     )
-    raise SystemExit(2)
 
 
-def main() -> int:
-    root = Path(sys.argv[1]) if len(sys.argv) > 1 else _find_repo_root()
-    hits = scan(root)
+def _scannable_target(path: Path, root: Path) -> Path | None:
+    """[SFT] The resolved target of `path` if the gate would scan it alone, else None.
+
+    TD-222: inside the resolved `root`, under no skipped or intake folder, a scanned
+    suffix, not the guard itself (`_is_self`); so a link reaches neither an outside
+    file nor a git-ignored one (`.env`, `node_modules`). A dangling link is judged by
+    where it points. `realpath`: `Path.resolve` raises on a loop on 3.11, 3.12;
+    `realpath` lets the read fail as an `OSError`. Same rule in `check-em-dash.py`.
+    """
+    target = Path(os.path.realpath(path))
+    if not target.is_relative_to(root):
+        return None
+    parts = target.relative_to(root).parts
+    if any(d in SKIP_DIRS or _is_intake_dir(d) for d in parts[:-1]):
+        return None
+    if target.suffix not in SCANNED_SUFFIXES or _is_self(parts):
+        return None
+    return target
+
+
+_GONE = "is not a directory (missing, unreachable, or removed during the scan)"
+
+
+def _listed(root: Path) -> Iterator[Path]:
+    """Every scanned file under `root`, skipped and intake folders pruned (TD-225).
+
+    `os.walk`, as 3.11's `rglob` crashed on a directory deleted mid-walk; only such a
+    directory is tolerated, never the root's own listing failing.
+    """
+
+    def onerror(error: OSError) -> None:
+        if error.filename == str(root):
+            raise error
+        _walk_error(error)
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=onerror):
+        dirnames[:] = [
+            d for d in dirnames if d not in SKIP_DIRS and not _is_intake_dir(d)
+        ]
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.suffix in SCANNED_SUFFIXES and not _is_self(
+                path.relative_to(root).parts
+            ):
+                yield path
+
+
+def scan(root: Path) -> tuple[list[tuple[Path, int, str]], list[Path]]:
+    """Sorted drift hits, and the file symlinks whose target the gate does not scan
+    (not read), under the resolved `root`. A read error other than a vanished file
+    raises `OSError` naming the file (TD-222)."""
+    root = Path(os.path.realpath(root))  # `resolve` raises on a loop on 3.11, 3.12
+    if not root.is_dir():
+        raise OSError(f"{root} {_GONE}")  # a mistyped root walks nothing (TD-222 S5)
+    hits: list[tuple[Path, int, str]] = []
+    outside: list[Path] = []
+    for path in _listed(root):
+        try:
+            target = _scannable_target(path, root)
+        except ValueError as exc:  # an unencodable name
+            raise OSError(f"{path.relative_to(root)}: {exc}") from exc
+        if target is None:
+            outside.append(path)
+        else:
+            hits += _file_hits(path, target, root)
+    if not (hits or outside) and not root.is_dir():
+        raise OSError(f"{root} {_GONE}")  # an empty result proves nothing (TD-225)
+    return sorted(hits), sorted(outside)
+
+
+def _file_hits(path: Path, target: Path, root: Path) -> list[tuple[Path, int, str]]:
+    """Drift lines of listed `path`, read through its checked `target`."""
+    try:
+        # The checked target, not the link: a swapped link no longer matters.
+        # No `is_file()` first: it reads a symlink loop as False (silent).
+        text = _read_regular(target)
+    except FileNotFoundError:
+        return []  # in-tree dangling link, or deleted since it was listed
+    except (OSError, ValueError) as exc:  # ValueError: undecodable, unencodable name
+        raise OSError(f"{path.relative_to(root)}: {exc}") from exc
+    if text is None:
+        return []  # not a regular file: never read
+    lines = enumerate(text.splitlines(), 1)
+    return [(path, n, line.strip()) for n, line in lines if _is_drift(line)]
+
+
+def _report(root: Path, hits: list[tuple[Path, int, str]], outside: list[Path]) -> bool:
+    """Print the refused links and the drift hits to stderr; True when either exists."""
+    err = sys.stderr
+    if outside:
+        print(
+            f"FAIL: {len(outside)} file(s) resolve outside the tree or to a file the"
+            " gate does not scan, through a symlink or junction (not read):",
+            file=err,
+        )
+        for path in outside:
+            print(f"  {_safe(str(path.relative_to(root)))}", file=err)
+        print(
+            "Remediation: remove the link, or point it at a file the gate scans.",
+            file=err,
+        )
     if hits:
         print(
             "RAHAN identity drift found (RAHAN is the distribution name, never an",
-            file=sys.stderr,
+            file=err,
         )
-        print(
-            "authoring/decider/maintainer/IRI identity , use COPPER/QUAD):",
-            file=sys.stderr,
-        )
+        print("authoring/decider/maintainer/IRI identity , use COPPER/QUAD):", file=err)
         for path, n, line in hits:
-            rel = path.relative_to(root) if path.is_relative_to(root) else path
-            print(f"  {rel}:{n}: {line}", file=sys.stderr)
+            print(f"  {_safe(f'{path.relative_to(root)}:{n}: {line}')}", file=err)
+    return bool(hits or outside)
+
+
+def main() -> int:
+    arg = sys.argv[1] if len(sys.argv) > 1 else _find_repo_root()
+    try:
+        root = Path(os.path.realpath(arg))
+        hits, outside = scan(root)
+    except (OSError, ValueError) as exc:  # ValueError: an unencodable name
+        # Could not check (unreadable, undecodable): exit 2, never read as a verdict.
+        print(_safe(f"ERROR: could not check the tree: {exc}"), file=sys.stderr)
+        return 2
+    if _report(root, hits, outside):
         return 1
     print("PASS: no RAHAN identity drift.")
     return 0
