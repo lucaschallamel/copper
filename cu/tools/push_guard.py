@@ -7,6 +7,7 @@ cannot resolve (D2), decides an error on the text (D5) and has no off-switch (AC
 
 from __future__ import annotations
 
+import fnmatch
 import functools
 import json
 import re
@@ -20,8 +21,36 @@ GIT_TIMEOUT = 5  # seconds per git call; the hook entry allows 15 (D5)
 RUN = {"capture_output": True, "text": True, "timeout": GIT_TIMEOUT, "check": False}
 RUN["errors"] = "surrogateescape"  # a non-UTF-8 config byte is text, not a crash (S4)
 SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}  # host tools that run a command (S5)
-PUSHY = re.compile(r"git|push|send-pack")  # a command without any is never judged
-MAY_PUSH = re.compile(r"git\b.*\b(push|send-pack)\b", re.DOTALL)
+PUSHY = re.compile(r"(?i:git)|push|send-pack")  # a command without any is never judged
+# TD-237: a hook skip with git out of sight (`$x commit -n`), and git spelt in quotes
+SKIP_PUSHY = re.compile(r"no-v|commit")
+QUOTE_CHARS = re.compile(r"[\"'\\]")
+# text that may run a hook skip: `--no-v`, or a short-option word holding `n`
+SKIP_HINT = re.compile(r"no-v|(?<![\w-])-[A-Za-z]*n")
+# text that names one once quotes are gone (`git ... commit ... -n`): fails closed
+# `git`, then `--no-v` after any skipper or `-..n..` after commit: found as first
+# positions, as one nested lazy regex took minutes on long text (S7 delta #3)
+SAID_GIT = re.compile(r"\b(?i:git)\b")
+SAID_STEPS = (
+    (re.compile(r"\b(?:push|commit|merge|rebase|am|pull)\b"), re.compile("--no-v")),
+    (re.compile(r"\bcommit\b"), re.compile(r"(?<![\w-])-[A-Za-z]*n")),
+)
+# S4 r3: in text a shell runs, a skip is named within one command (`&& ls -ln` is
+# another); other runners keep the wide match, as `;` may sit in a message there
+SHELL_COMMAND_END = re.compile(r"[;&|\n]")
+SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "busybox", "eval"}
+SHELL_RUNNERS |= {"ssh"}  # the remote shell runs its text
+SKIP_MARK = "'git commit --no-verify'"  # left where hidden text names a hook skip
+# BUG-419 AC8 values: `--no-v` on, or a short cluster holding `n` (`-n`, `-an`)
+SKIP_VALUE = re.compile(r"--no-v(?:e(?:r(?:i(?:f(?:y)?)?)?)?)?|-[A-Za-z]*n[A-Za-z]*")
+SKIPPER_WORD = re.compile(r"\b(?:push|commit|merge|rebase|am|pull)\b")
+# a heredoc that only files text: `git commit|tag|notes ... -F -` (TD-237)
+TEXT_SINK = re.compile(
+    r"(?:^|[;&|(\n])\s*(?:\S*/)?(?i:git)\s+(?:-\S+\s+)*(?:commit|tag|notes)\b[^;&|\n]*$"
+)
+CONTINUATION = re.compile(r"(?<!\\)((?:\\\\)*)\\\n")  # an odd `\` then newline
+XARGS_PIPE = re.compile(r"\|[^;&\n]*\bxargs\b")  # a pipe into xargs on any line
+MAY_PUSH = re.compile(r"(?i:git)\b.*\b(push|send-pack)\b", re.DOTALL)  # `GIT`: D12
 PUSH_WORD = re.compile(r"\bpush\b|send-pack|\$")  # after git: push, or `$SUB`
 QUOTED_HASH = re.compile(r"""['"\\]#""")  # a `#` the shell keeps as text: '#x', \#x
 HEREDOC = re.compile(  # `cat <<'EOF'`: the word before `<<`, the delimiter, the body
@@ -45,6 +74,7 @@ GIT_PLACE = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")  # anywhere: like git
 # non-push git command, or one of these, which only print, search or file a PR text.
 READERS = {"echo", "printf", "grep", "egrep", "fgrep", "ag", "ack", "cat"}
 READERS |= {"head", "tail", "wc", "sort", "uniq", "cut", "tr", "less", "more", "jq"}
+READERS |= {"tee"}  # TD-237 S4 #9: files its input, as `cat >`
 GH_READS = {
     "pr",
     "issue",
@@ -64,7 +94,7 @@ SETS_HOME = re.compile(
     rf"{HOMES}\+?=|\$\{{(?:HOME|XDG_CONFIG_HOME):?=|\b(?:read|export|declare|typeset|"
     rf"local|readonly|printf|mapfile|readarray|unset|for)\b[^;&|\n]*(?<![\w${{]){HOMES}"
 )
-GIT_WORD = re.compile(r"(?:^|[\s;&|(`'\"])(?:\S*/)?git(?=[\s;&|)`'\"]|$)")
+GIT_WORD = re.compile(r"(?:^|[\s;&|(`'\"])(?:\S*/)?(?i:git)(?=[\s;&|)`'\"]|$)")
 GIT_VALUE = {"-c", "--namespace", "--exec-path", "--config-env", "--attr-source"}
 GIT_MOVE = {"-C", "--git-dir", "--work-tree"}
 GIT_FLAGS = {"-p", "--paginate", "-P", "--no-pager", "--bare", "--no-replace-objects"}
@@ -100,7 +130,43 @@ SECTION_MOVES = {"--rename-section", "--copy-section", "rename-section", "copy-s
 COMMIT_VALUE, COMMIT_JOINED = set("mFcCt"), set("uS")
 SKIPPERS = ("push", "commit", "merge", "rebase", "am", "pull")  # each: --no-verify
 SKIPS_HOOKS = "`--no-verify` skips the git hooks, the cu pre-push guard among them"
+# TD-237 AC4: an option the shell builds (`--no-$(echo verify)`, `-$(echo n)`,
+# `--no-verif{y,}`) may be a hook skip; the values below stay values (`-m "$(...)"`)
+EXPANDS = re.compile(r"[$`{*?\[]")
+SHORT_VALUES = {  # one literal: dict `|=` needs 3.9 and the guard runs on 3.8
+    "commit": COMMIT_VALUE,
+    "merge": set("mFsX"),
+    "pull": set("mFsX"),
+    "rebase": set("sXx"),
+    "push": set("o"),
+}
+LONG_VALUES = {"--message", "--file", "--template", "--author", "--date", "--trailer"}
+LONG_VALUES |= {"--reuse-message", "--reedit-message", "--fixup", "--squash"}
+LONG_VALUES |= {"--cleanup", "--strategy", "--strategy-option", "--onto", "--exec"}
+LONG_VALUES |= {"--into-name", "--pathspec-from-file", "--push-option", "--repo"}
+LONG_VALUES |= {"--receive-pack", "--patch-format", "--resolvemsg"}
+BUILT = f"{SKIPS_HOOKS} (an option the shell builds may be one)"
+# TD-237 D10, the PowerShell tool: what calls a program, and arguments it builds
+PS_BUILT = re.compile(r"[+(]|\$")
+# S4 #1: text PowerShell builds into a command, a name or a path, whoever runs it
+PS_ASSEMBLED = re.compile(
+    r"""['"]\s*\+|\+\s*['"]|-join\b|\[char\]|::(?:create|concat|new)\b"""
+    r"""|['"]\s*-(?:f|replace)\s|(?:^|[\s;|(])[&.]\s*[($]"""
+    r"""|\$[\w:]+\$|\w\$\(|\$\(\s*['"]""",  # "$a$b", com$(...), $("mit") (S4 r2 F4)
+    re.IGNORECASE,
+)
+GLOB_CHARS = re.compile(r"[*?\[]")
+BRACE_WORD = re.compile(r"\{[^\s{}]*(?:,|\.\.)[^\s{}]*\}")  # `{gi,}t`, `{g..g}it`
+TEXT_MAX = 20_000  # characters of text that runs it reads; longer naming git: refused
+WINDOWS_EXE = re.compile(r"\.(?:exe|cmd|bat|com)$")  # S4 #2: `git.exe`
+# a shell alias or function naming git, then a skip word: the call is git (AC4)
+GIT_RENAMED = re.compile(
+    r"\b(?:alias|Set-Alias|New-Alias|sal|nal)\b[^;&|\n]*\bgit\b"
+    r"|\(\)\s*\{[^}]*\bgit\b|\bfunction\b[^{]*\{[^}]*\bgit\b",
+    re.IGNORECASE,
+)
 UNRESOLVED = "its destination cannot be determined"
+NUL_HELD = "it holds a NUL, where a shell may end the command (S7)"
 MARK = "'git push'"  # left where hidden text named git push, so it still counts
 RULE = (
     "Critical Safety Rule 2 and Rule 07 Control 4: never push directly to main or "
@@ -123,10 +189,23 @@ def _heredocs(command: str, count: bool) -> str:
 
     def drop(m: re.Match) -> str:
         name = re.sub(r"^\W+", "", m.group(1)).rsplit("/", 1)[-1]
-        if name not in READERS and MAY_PUSH.search(m.group(4)):
+        body, head = m.group(4), command[: m.start(0)] + m.group(1)
+        seg = re.split(r"[;&|(\n]", head)[-1].split()  # its command, not `>> x`
+        seg = [w for w in seg if not ASSIGNMENT.match(w)]
+        cmd = seg[0].rsplit("/", 1)[-1] if seg else ""
+        fed = f"git {body}" if cmd in EXPANDERS else body  # `xargs git <<EOF` (S7)
+        if name not in READERS and MAY_PUSH.search(fed):
             raise Refused(f"{UNRESOLVED} (a heredoc naming git push feeds `{name}`)")
+        piped = XARGS_PIPE.search(command)
+        if name in READERS and piped and MAY_PUSH.search(f"git {body}"):
+            raise Refused(f"{UNRESOLVED} (a heredoc piped to xargs names git push)")
+        if not TEXT_SINK.search(head) and _runs_skip(fed):  # TD-237 AC3
+            if cmd not in READERS:
+                raise Refused(SKIPS_HOOKS)
         opening = m.group(0)[: m.start(4) - m.start(0)].rstrip("\n")
-        return opening + (" " + MARK if MAY_PUSH.search(m.group(4)) else "")
+        opening += " " + MARK if MAY_PUSH.search(body) else ""
+        skip = _says_skip(f"git {body}" if name in READERS else body)  # `| xargs git`
+        return opening + (" " + SKIP_MARK if skip else "")
 
     text, read = HEREDOC.subn(drop, command)
     operators = HEREDOC_OP.findall(ARITHMETIC.sub("", command))  # not `$((1<<2))`
@@ -134,6 +213,144 @@ def _heredocs(command: str, count: bool) -> str:
     if unread and MAY_PUSH.search(command):
         raise Refused(f"{UNRESOLVED} (a heredoc it cannot read)")  # `<<\A` (S5 audit)
     return text
+
+
+# TD-237 S5 delta #1: bash reads `$'\x67it'` as `git` and `{gi,}t` as `git t`, before
+# any word is judged; shlex does neither, so the outer text is rewritten first.
+ANSI_ESCAPE = re.compile(
+    r"\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})"
+    r"|c(.)|(.))",
+    re.DOTALL,
+)
+ANSI_SIMPLE = dict(zip("abeEfnrtv", "\a\b\x1b\x1b\f\n\r\t\v"))
+BRACE_SEQUENCE = re.compile(r"(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?")
+BRACE_MAX = 256  # words one brace word may become; more is refused unread
+WORD_END = set(" \t\n;|&()<>")
+# an expansion the shell may empty: `g$()it`, `pu$@sh`, `commi${x}t` (TD-237 S5 run-22)
+EXPANSION = re.compile(r"\$(?:\([^()]*\)|\{[^}]*\}|[@*#?$!0-9-]|\w+)")
+
+
+def _ansi(match: re.Match) -> str:
+    hexa, short, long_, octal, control, char = match.groups()
+    if hexa or short or long_:
+        return chr(int(hexa or short or long_, 16))
+    if octal:
+        return chr(int(octal, 8) & 0xFF)
+    if control:
+        return chr(ord(control) & 31)
+    return ANSI_SIMPLE.get(char, char if char in "\\'\"?" else "\\" + char)
+
+
+def shell_words(text: str, braces: bool = True) -> str:
+    """`text` with each `$'...'` decoded into plain quotes and, with `braces`, each
+    brace word expanded, read as bash does: never inside quotes or a comment. The
+    self guard reads its paths through it too. ValueError: it cannot be read."""
+    expand = _braces if braces else (lambda word: [word])
+    out, word, quote, i = [], [], None, 0
+    while i < len(text):
+        c = text[i]
+        if c == "\\" and quote != "'" and text.startswith("\n", i + 1):
+            i += 2  # a line continuation, gone as bash reads it (run-22)
+            continue
+        if quote:  # inside '...' or "...": copied as it is
+            word.append(c)
+            if c == "\\" and quote == '"' and i + 1 < len(text):
+                word.append(text[i + 1])
+                i += 1
+            elif c == quote:
+                quote = None
+        elif c == "$" and text.startswith("$'", i):
+            end = re.compile(r"(?:[^'\\]|\\.)*'", re.DOTALL).match(text, i + 2)
+            if end is None:
+                raise ValueError("an unclosed `$'...'`")
+            body = ANSI_ESCAPE.sub(_ansi, text[i + 2 : end.end() - 1])
+            body = body.split("\0", 1)[0]  # bash ends the string at a NUL (run-22)
+            word.append("'" + body.replace("'", "'\\''") + "'")
+            i = end.end()
+            continue
+        elif c == "\\" and i + 1 < len(text):
+            word += [c, text[i + 1]]
+            i += 1
+        elif c in "'\"":
+            word.append(c)
+            quote = c
+        elif c == "#" and not word:  # a comment runs to the end of its line
+            stop = text.find("\n", i)
+            stop = len(text) if stop < 0 else stop
+            out.append(text[i:stop])
+            i = stop
+            continue
+        elif c in WORD_END:
+            out += [" ".join(expand("".join(word))), c]
+            word = []
+        else:
+            word.append(c)
+        i += 1
+    out.append(" ".join(expand("".join(word))))
+    return "".join(out)
+
+
+def _braces(word: str) -> list[str]:
+    """Bash brace expansion of one raw word: quoted braces and `${...}` stay."""
+    if "{" not in word:
+        return [word]
+    start, depth, quote, commas, k = None, 0, None, [], 0
+    while k < len(word):
+        c = word[k]
+        if quote:
+            quote = None if c == quote else quote
+        elif c == "\\":
+            k += 1
+        elif c in "'\"":
+            quote = c
+        elif c == "{" and k and word[k - 1] == "$" and start is None:
+            k = word.find("}", k)  # a parameter, not a brace
+            if k < 0:
+                return [word]
+        elif c == "{":
+            start = k if depth == 0 else start
+            depth += 1
+            commas = [] if depth == 1 else commas
+        elif c == "," and depth == 1:
+            commas.append(k)
+        elif c == "}" and depth:
+            depth -= 1
+            if depth == 0:
+                return _brace_parts(word, start, commas, k)
+        k += 1
+    return [word]
+
+
+def _brace_parts(word: str, start: int, commas: list[int], end: int) -> list[str]:
+    head, body, tail = word[:start], word[start + 1 : end], word[end + 1 :]
+    if commas:
+        cuts = [start, *commas, end]
+        parts = [word[a + 1 : b] for a, b in zip(cuts, cuts[1:])]
+    elif BRACE_SEQUENCE.fullmatch(body):
+        parts = _sequence(*BRACE_SEQUENCE.fullmatch(body).groups())
+    else:  # `{x}` is not a brace expansion: expand what follows it
+        return [head + "{" + body + "}" + w for w in _braces(tail)]
+    words = [w for part in parts for w in _braces(head + part + tail)]
+    if len(words) > BRACE_MAX:
+        raise ValueError(f"a brace expansion of over {BRACE_MAX} words")
+    return words
+
+
+def _sequence(first: str, last: str, step: str | None) -> list[str]:
+    by = abs(int(step or 1)) or 1
+    if first.lstrip("-").isdigit() and last.lstrip("-").isdigit():
+        a, b = int(first), int(last)
+        if abs(b - a) // by >= BRACE_MAX:
+            raise ValueError(f"a brace expansion of over {BRACE_MAX} words")
+        return [
+            str(n) for n in range(a, b + (1 if b >= a else -1), by if b >= a else -by)
+        ]
+    if first.isalpha() and last.isalpha():
+        a, b = ord(first), ord(last)
+        return [
+            chr(n) for n in range(a, b + (1 if b >= a else -1), by if b >= a else -by)
+        ]
+    return ["{" + first + ".." + last + "}"]
 
 
 def _lift(command: str) -> tuple[str, list[str]]:
@@ -153,7 +370,8 @@ def _lift(command: str) -> tuple[str, list[str]]:
                 depth += {"(": 1, ")": -1}.get(command[j], 0)
             j += 1
         inner.append(command[i + (1 if tick else 2) : j - (0 if depth else 1)])
-        outer.append(MARK if MAY_PUSH.search(inner[-1]) else "$SUB")
+        mark = MARK if MAY_PUSH.search(inner[-1]) else "$SUB"
+        outer.append(mark + (" " + SKIP_MARK if _says_skip(inner[-1]) else ""))
         i = j
     return "".join(outer), inner
 
@@ -179,7 +397,8 @@ def _renamed(token: str) -> bool:
 
 def _segments(command: str) -> list[tuple[list[str], list[str], bool]]:
     """Per simple command: its words, all its tokens and whether a pipe feeds it."""
-    text = command.replace("\\\n", "").replace("\n", " ; ")  # continuations first
+    text = CONTINUATION.sub(r"\1", command)  # a shell fed this text joins them (S7)
+    text = text.replace("\n", " ; ")
     lexer = shlex.shlex(text, posix=True, punctuation_chars=True)
     lexer.whitespace_split, lexer.commenters = True, ""  # `fix#12` is a word in bash
     segments, words, raw, comment, piped = [], [], [], False, False
@@ -199,6 +418,8 @@ def _segments(command: str) -> list[tuple[list[str], list[str], bool]]:
         elif REDIRECT.match(token):
             if words and words[-1].isdigit():
                 words.pop()  # `2>/dev/null` lexes as `2`, `>`: the 2 is no argument
+            if "<<<" in token and i + 1 < len(tokens):  # `bash <<< "git push ..."` (S7)
+                raw[-1:] = _herestring(words, tokens[i + 1]) or raw[-1:]  # S7
             i += 1  # the target goes with the operator
         else:
             words += parts
@@ -209,14 +430,39 @@ def _segments(command: str) -> list[tuple[list[str], list[str], bool]]:
 def _mentions(raw: list[str]) -> bool:
     """`git` (or `$SUB`) then a word naming push, or a spaced string naming both."""
     names = [w.rsplit("/", 1)[-1] for w in raw]
-    at = next((i for i, n in enumerate(names) if n == "git" or "$" in n), None)
+    at = next((i for i, n in enumerate(names) if _is_git(n) or "$" in n), None)
     if at is not None and PUSH_WORD.search(" ".join(raw[at + 1 :])):
         return True  # a `$SUB push ...` may be git: the shell decides
     return any(" " in t and MAY_PUSH.search(t) for t in raw)
 
 
+def _herestring(words: list[str], text: str) -> list[str]:
+    """A here-string is a one-line heredoc: fed to anything but a reader (or to a
+    command not yet named, `<<< x sh`), its text runs and is judged as one. A
+    reader prints it, so it joins what the reader says (`cat <<< x | sh`, S7)."""
+    if TEXT_SINK.search(" ".join(words)):  # `git commit -F - <<< msg` (S7 delta #4)
+        return []
+    head = name_of(_unwrap(words)[0][:1])  # `LANG=C cat <<<`, `command cat <<<`
+    if words and head in READERS:  # marked: `| xargs git` runs it
+        return [text, SKIP_MARK] if _says_skip(f"git {text}") else [text]
+    fed = f"git {text}" if head in EXPANDERS else text  # `xargs git <<<`
+    if MAY_PUSH.search(fed):
+        raise Refused(f"{UNRESOLVED} (a here-string naming git push)")
+    if _runs_skip(fed) or _says_skip(fed, shell=True):
+        raise Refused(SKIPS_HOOKS)
+    return []
+
+
+def name_of(words: list[str]) -> str:
+    return words[0].rsplit("/", 1)[-1] if words else ""
+
+
 def _is_git(word: str) -> bool:
-    return word.rsplit("/", 1)[-1] == "git"
+    name = WINDOWS_EXE.sub("", word.rsplit("/", 1)[-1].lower())  # `GIT`, `git.exe`
+    name = name[1:] if name.startswith("=") else name  # zsh: `=git` is git's path
+    if name == "git":
+        return True
+    return bool(GLOB_CHARS.search(name)) and fnmatch.fnmatchcase("git", name)  # `g?t`
 
 
 def _unwrap(words: list[str]) -> tuple[list[str], bool]:
@@ -511,25 +757,126 @@ def _judge_no_verify(words: list[str]) -> None:
         takes = name in GIT_VALUE | GIT_MOVE and "=" not in words[i]
         i += 2 if takes else 1
     sub, args = (words[i], words[i + 1 :]) if i < len(words) else ("", [])
+    # `git com$(echo mit) -n`, `$g "$x$y" "$n$v"`: a subcommand the shell builds (S4 r2)
+    if EXPANDS.search(sub) and any(
+        SKIP_HINT.search(a) or EXPANDS.match(a) for a in args
+    ):
+        raise Refused(BUILT)
+    if sub == "config":
+        _judge_alias_write(args)
     if sub not in SKIPPERS:
         return
-    skip = False  # any word, `--` and option values included (S4 re #3: `-m --`)
+    skip = ended = False  # any word, `--` and option values included (S4 re #3)
     for arg in args:
         if skip:
             skip = False
             continue
+        if ended:  # after `--`: pathspecs, never an option the shell builds (S4 #8)
+            if arg.startswith("--no-v"):  # the literal still refuses, as before
+                raise Refused(SKIPS_HOOKS)
+            continue
+        if arg == "--":
+            ended = True
+            continue
         name = arg.split("=")[0]
         if len(name) >= 6 and "--no-verify".startswith(name):  # `--no-v` on (am: S4 r3)
             raise Refused(SKIPS_HOOKS)
-        if sub == "commit" and re.fullmatch(r"-[A-Za-z]+", arg):
-            for k, letter in enumerate(arg[1:]):
-                if letter == "n":
-                    raise Refused(SKIPS_HOOKS)
-                if letter in COMMIT_JOINED:  # the rest of the cluster is its value
-                    break
-                if letter in COMMIT_VALUE:  # the rest, or the next word, is its value
-                    skip = k == len(arg) - 2
-                    break
+        if arg.startswith("--"):
+            if EXPANDS.search(name):  # `--no-$(echo verify)`, `--no-verif{y,}`
+                raise Refused(BUILT)
+            skip = "=" not in arg and _long(name, LONG_VALUES)
+        elif arg.startswith("-") and len(arg) > 1:
+            skip = _judge_cluster(sub, arg[1:])
+        elif sub != "push" and EXPANDS.match(arg):  # `$(printf -- --no-ver)ify`
+            raise Refused(BUILT)  # a push refuses `$` on its own path
+
+
+def _judge_unseen_head(words: list[str]) -> None:
+    """A command word the shell fills in may be git: judge its words as git's, and
+    refuse a skip near a skipper the word itself may spell (S4 #3)."""
+    _judge_no_verify(["git", *words[1:]])
+    if SKIPPER_WORD.search(words[0]) and SKIP_HINT.search(" ".join(words)):
+        raise Refused(BUILT)
+
+
+def _judge_alias_write(args: list[str]) -> None:
+    """`git config alias.ci 'commit -n'`, then `git ci`: refuse the write (S4 #7)."""
+    for i, arg in enumerate(args):
+        key, joined, value = arg.partition("=")
+        if not key.lower().startswith("alias."):
+            continue
+        value = value if joined else (args[i + 1] if i + 1 < len(args) else "")
+        if _says_skip("git " + value.lstrip("!")) or _says_skip(value.lstrip("!")):
+            raise Refused(f"{SKIPS_HOOKS} (an alias that skips the hooks)")
+
+
+def _judge_cluster(sub: str, letters: str) -> bool:
+    """A short-option cluster; True when the next word is its value."""
+    values = SHORT_VALUES.get(sub, set())
+    for k, letter in enumerate(letters):
+        if EXPANDS.match(letter):  # `-$(echo n)`
+            raise Refused(BUILT)
+        if sub == "commit" and letter == "n":
+            raise Refused(SKIPS_HOOKS)
+        if sub == "commit" and letter in COMMIT_JOINED:  # the rest is its value
+            return False
+        if letter in values:  # the rest, or the next word, is its value
+            return k == len(letters) - 1
+    return False
+
+
+def _says_skip(text: str, shell: bool = False) -> bool:
+    """Text naming a hook skip once quotes are gone (output whose words are unknown)."""
+    text = QUOTE_CHARS.sub("", text)
+    pieces = SHELL_COMMAND_END.split(text) if shell else [text]
+    return any(_names_skip(p) for p in pieces)
+
+
+def _names_skip(text: str) -> bool:
+    git = SAID_GIT.search(text)
+    for skipper, option in SAID_STEPS if git else ():
+        step = skipper.search(text, git.end())
+        if step and option.search(text, step.end()):
+            return True
+    return False
+
+
+def _runs_skip(text: str) -> bool:
+    """`text`, read as a command, runs a hook skip (TD-237 AC3): the same judge, so
+    `sh -c "g''it commit -n"` and nested runners are read as the shell reads them."""
+    if not SKIP_HINT.search(text):
+        return False
+    try:
+        judge_command(text, None)
+    except Refused as refused:
+        return str(refused).startswith(SKIPS_HOOKS)
+    except Exception:  # D5: text it cannot read that may skip a hook
+        return _says_skip(text)
+    return False
+
+
+def _judge_skip_text(words: list[str], raw: list[str], start, reader: bool) -> None:
+    """A segment that runs its text (`sh -c`, `eval`, `python3 -c`, `rebase --exec`)
+    refuses a hook skip in it; a reader, or a git command that only files text
+    (`commit -m "..."`), keeps it as text (TD-237 AC3, D3)."""
+    if reader:
+        return
+    texts = raw
+    if start == 0:
+        i, _ = _git_head(words)
+        if i < len(words) and words[i] in TEXT_SUBS:
+            texts = words[1:i]  # global options still run (`-c core.editor=...`)
+    shell = any(name_of([w]) in SHELL_RUNNERS for w in words)  # `docker exec c sh -c`
+    for text in texts:
+        if len(text) > TEXT_MAX and GIT_WORD.search(text):  # S4 r3: quadratic below
+            raise Refused(f"{UNRESOLVED} (text that runs is too long to read)")
+        if " " in text and "$" in text:  # `eval "git pu$(echo sh)"`: spans are $SUB
+            judge_command(text, None)  # S4 r2: built text that runs, judged in full
+        # S4 #5: `subprocess.run(['git','commit','-n'])` reads as text
+        if (" " in text or "\n" in text or "," in text) and (
+            _runs_skip(text) or _says_skip(text, shell)
+        ):
+            raise Refused(SKIPS_HOOKS)
 
 
 def _parse_push(args: list[str]) -> list[str] | None:
@@ -799,6 +1146,8 @@ def _start(cwd: str | None, outer: str, inherited: dict) -> dict:
         "hidden": QUOTED_HASH.search(outer) is not None,
         "fed": False,
         "said": False,  # an earlier segment's text names push
+        "fed_skip": False,  # a reader's output piped onward runs a hook skip (TD-237)
+        "said_skip": False,  # an earlier reader printed a hook-skip word (TD-237)
         "names_push": re.search(r"\bpush\b|send-pack", outer) is not None,
         "rerouted": False,
         "refs": inherited["refs"],
@@ -825,20 +1174,33 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
         raise Refused(f"{UNRESOLVED} (HOME or XDG_CONFIG_HOME is set: another config)")
     if MAY_PUSH.search(command) and ("<(" in command or ">(" in command):
         raise Refused(f"{UNRESOLVED} (a process substitution with git push in it)")
+    if ">(" in command and _says_skip(command):  # `echo git commit -n > >(sh)`
+        raise Refused(f"{SKIPS_HOOKS} (text fed to a process substitution)")
+    if GIT_RENAMED.search(command) and SKIP_HINT.search(command):  # TD-237 AC4
+        raise Refused(f"{SKIPS_HOOKS} (git renamed by an alias or a function)")
     if MAY_PUSH.search(command) and FUNSUB.search(command):  # bash 5.3 `${ cmd; }`
         raise Refused(f"{UNRESOLVED} (a `${{ ...; }}` runs in this shell: S7 F3)")
     # heredoc bodies are all in the top-level text; a span holds only their openings
     outer, inner = _lift(_heredocs(command, count=inherited is None))
+    try:  # after the heredoc bodies are lifted (S5 delta #1)
+        outer = shell_words(outer)
+    except ValueError as error:
+        raise Refused(f"{UNRESOLVED} ({error})") from None
     inherited = inherited or {"moved": False, "lost": None, "refs": False}
     for span in inner:  # `echo "$(git push origin main)"` runs that push too
         judge_command(span, cwd, _inherit(outer, inherited))
     state = _start(cwd, outer, inherited)
+    skipper = SKIPPER_WORD.search(outer) is not None  # once, not per segment (run-22)
     for words, raw, piped in _segments(outer):
         assigned = [w.split("=", 1)[1] for w in words if ASSIGNMENT.match(w)]
         if any(MAY_PUSH.search(v) for v in assigned):  # `GIT_EDITOR="git push ..."`
             raise Refused(
                 f"{UNRESOLVED} (a variable set in the command names git push)"
             )
+        if skipper and any(  # `F=-n; git commit $F` (TD-237)
+            SKIP_VALUE.fullmatch(v) or _runs_skip(v) for v in assigned
+        ):
+            raise Refused(SKIPS_HOOKS)
         # S5 re-review: another user's global config, as with `HOME=`
         as_other = {w.rsplit("/", 1)[-1] for w in words} & {"sudo", "doas", "runuser"}
         # unwrapped first: `builtin cd`, `if cd x; then`, `{ cd x; }` (S5 audit)
@@ -872,6 +1234,21 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
                 continue
         if start is not None and not reader:
             _judge_no_verify(words[start:])
+        elif words and EXPANDS.search(words[0]) and not reader:
+            _judge_unseen_head(words)  # `$x commit -n`, `{git,commit} -n`
+        _judge_skip_text(words, raw, start, reader)
+        at = raw.index(words[0]) + 1 if words and words[0] in raw else 1
+        said = " ".join(raw[at:])  # what a reader prints, past `command`, `LANG=C`
+        if piped and state["fed_skip"] and not reader:
+            raise Refused(SKIPS_HOOKS)
+        state["fed_skip"] = reader and (
+            _runs_skip(said) or (piped and state["fed_skip"])
+        )
+        runs_git = start is not None or any(EXPANDS.search(w) for w in words[1:])
+        if name_of(words) in EXPANDERS and runs_git and piped and state["said_skip"]:
+            raise Refused(SKIPS_HOOKS)  # `echo commit -n | xargs git` (S4 #4)
+        prints = name_of(words) in ("echo", "printf") or SKIP_MARK[1:-1] in said
+        state["said_skip"] = reader and prints and SKIP_HINT.search(said) is not None
         name = words[0].rsplit("/", 1)[-1] if words else ""
         mentions, carried = _mentions(raw), piped and state["fed"]
         if carried and not _reads(words):
@@ -889,6 +1266,19 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
             _track(words[start:], state)
 
 
+def _powershell(command: str) -> str:
+    """PowerShell text with its backtick escapes dropped (``g`it`` is git), refused
+    when it builds text into a call, or may skip a hook in a form the bash reading
+    cannot follow, whoever the caller is (D10, S4 #1: no list of callers)."""
+    plain = re.sub(r"`(.)", r"\1", command, flags=re.DOTALL)
+    if PS_ASSEMBLED.search(plain):
+        raise Refused(f"{SKIPS_HOOKS} (PowerShell text that builds a call)")
+    built = SKIP_HINT.search(plain) or PS_BUILT.search(plain)
+    if SKIPPER_WORD.search(plain) and built:
+        raise Refused(f"{SKIPS_HOOKS} (a PowerShell call it cannot read may hide one)")
+    return plain
+
+
 def judge(raw: str) -> str | None:
     """The refusal reason for one hook input, or None to let the call run."""
     command = None
@@ -897,7 +1287,13 @@ def judge(raw: str) -> str | None:
         if not isinstance(data, dict) or data.get("tool_name") not in SHELL_TOOLS:
             return None
         command = (data.get("tool_input") or {}).get("command")
-        if not isinstance(command, str) or not PUSHY.search(command):
+        if not isinstance(command, str):
+            return None
+        if data.get("tool_name") == "PowerShell":
+            command = _powershell(command)
+        if "\0" in command and _judged(command.replace("\0", "")):
+            raise Refused(NUL_HELD)
+        if not _judged(command):
             return None
         _alias_table.cache_clear()  # config may change between calls
         judge_command(command, data.get("cwd") or None)
@@ -908,17 +1304,39 @@ def judge(raw: str) -> str | None:
     except Exception:  # D5 (a): never let a broken guard wave a push through
         # the command alone once read: a folder named git/push-x must not refuse `ls`
         text = command if isinstance(command, str) else raw
-        # TD-209 S4: an alias names no push, so any text naming git counts, as the
-        # launchers' own pre-filter does
-        may_push = MAY_PUSH.search(text) or "git" in text  # `\git` too (S5)
-        return "the guard could not check this command" if may_push else None
+        # TD-209 S4: an alias names no push, so any text naming git counts; TD-237 S5:
+        # so does any text the pre-gate sent here (`x=g; ${x}it commit -n # don't`)
+        words = re.split(r"[\s;|&()<>]+", QUOTE_CHARS.sub("", text))  # a glob only
+        judged = _judged(text, globs=False) or any(map(_is_git, words))  # if git: S5
+        return "the guard could not check this command" if judged else None
+
+
+def _judged(text: str, globs: bool = True) -> bool:
+    """The pre-gate: text that may name git, a push or a hook skip once the shell has
+    read it: quotes gone (`g''it`), a glob (`g?t`), ANSI-C (`$'\\x67it'`) or braces
+    (`{gi,}t`) (TD-237 S5)."""
+    bare = QUOTE_CHARS.sub("", text)
+    spliced = EXPANSION.sub("", bare)  # `g$()it pu$()sh` runs as git push (run-22)
+    return bool(
+        PUSHY.search(spliced)
+        or SKIP_PUSHY.search(spliced)
+        or PUSHY.search(bare)
+        or SKIP_PUSHY.search(bare)
+        or MAY_PUSH.search(spliced)
+        or (globs and GLOB_CHARS.search(bare))
+        or MAY_PUSH.search(text)
+        or "$'" in text
+        or BRACE_WORD.search(bare)
+    )
 
 
 def main() -> int:
     reason = judge(sys.stdin.read())
     if reason is None:
         return 0
-    what = "a git hook bypass" if reason == SKIPS_HOOKS else "`git push`"  # S4 #9
+    bypass = reason.startswith(SKIPS_HOOKS)
+    what = "a git hook bypass" if bypass else "`git push`"  # S4 #9
+    what = "a command it cannot read" if reason == NUL_HELD else what
     print(f"cu push guard: refused {what}: {reason}. {RULE}", file=sys.stderr)
     return 2
 

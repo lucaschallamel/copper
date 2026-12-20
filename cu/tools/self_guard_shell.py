@@ -6,6 +6,7 @@ import os
 import re
 import shlex
 from fnmatch import fnmatch
+from functools import lru_cache
 from pathlib import Path
 
 PLUGIN_WORDS = {"plugin", "plugins"}
@@ -89,8 +90,7 @@ def _command(words: list[str]) -> list[str]:
 
 
 def launched(words: list[str]) -> list[str]:
-    """The command a segment runs, past assignments and launchers with their options
-    and values (`A=1 nice -n 10 git ...`, `timeout 5 python3 ...`: run-7 #5, #12)."""
+    """The command a segment runs, past assignments and launchers (run-7 #5, #12)."""
     rest = _command(words)
     while rest and (
         Path(rest[0]).name in LAUNCHERS
@@ -220,8 +220,7 @@ def names_path(word: str, paths: set[Path], cwd: str, deep: bool = True) -> bool
 
 
 def same(path: Path, paths: set[Path]) -> bool:
-    """`path` is one of `paths`; case-insensitively where the file system may be
-    (macOS, Windows: run-5 lead 8)."""
+    """`path` is one of `paths`, in any case where the file system may (run-5 #8)."""
     if path in paths:
         return True
     if os.name == "nt" or os.uname().sysname == "Darwin":
@@ -291,3 +290,10 @@ def walk(segments: list[list[str]], cwd: str, transient: list[bool] | None = Non
             here = str(moved) if known and moved.is_dir() and lasts else None
         elif head == "popd":
             here = None
+
+
+@lru_cache(maxsize=4)
+def call_facts(command: str) -> tuple[frozenset[tuple[str, ...]], bool]:
+    """Writers and whether text runs (`$(..)`, `<(..)`), once per call (S5)."""
+    found = frozenset(tuple(w) for w, _ in lex(command) if not reads_only(w))
+    return found, re.search(r"[$`]|[<>]\(", command) is not None

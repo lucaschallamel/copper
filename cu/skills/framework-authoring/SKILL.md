@@ -1,8 +1,8 @@
 ---
 name: framework-authoring
 description: Framework-internal authoring skill providing templates and guidance for creating rules, definition-of-done documents, meeting minutes, and other framework-native artefacts. Use when creating, reviewing, or maintaining framework governance documents.
-version: 1.12.1
-last_updated: '2026-12-11'
+version: 1.13.0
+last_updated: '2026-12-16'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: framework maintainers | Secondary: any agent creating framework governance documents'
 ---
@@ -249,6 +249,26 @@ Agents or users may load this skill directly when:
 - Defining completion criteria for stories or sprints
 - Documenting formal meeting outcomes
 - Reviewing framework governance documents for quality
+
+### Trying Unreleased Changes
+
+A framework checkout runs the released plugins like any consumer project, so an edit under
+`kits/core/` reaches a session only through a local plugin build:
+
+```bash
+uv run python -m deploy.plugin build # all plugins into build/plugins/
+claude --plugin-dir build/plugins/cu # one session with the local cu build
+```
+
+The local build loads beside the installed plugins, and for a command present in both, the local
+copy runs (measured on Claude Code 2.1.348 with `cu` 4.4.1 installed). Hooks were not measured:
+assume both copies of a hook run, so a guard change (a loosened guard in particular) cannot be tried
+this way while the released `cu` is enabled: the released guard still refuses. To try one, disable
+the installed `cu` for that test (`claude plugin disable cu@copper --scope local`), then enable it
+at the same scope (`claude plugin enable cu@copper --scope local`): a local `false` left behind wins
+over an enable at another scope. Confirm with `claude plugin list --json`. Pass `--plugin-dir` once
+per plugin to try more than one. Nothing is installed; the next session without the flag is back on
+the released plugins.
 
 ---
 

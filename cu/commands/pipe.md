@@ -616,6 +616,16 @@ exits 2: TD-226) and read its JSON and exit code (0 pass, 1 fail, 2 could not ch
 `python3 ${CLAUDE_PLUGIN_ROOT}/tools/pipeline_validator.py verify <story-id> <stage> --root .` (`${CLAUDE_PLUGIN_ROOT}/tools/`
 on Claude Code).
 
+On Claude Code with the `cu` plugin, run it through the plugin's own program (TD-237):
+`cu-rules validate verify <story-id> <stage>`, `cu-rules validate status <story-id>` or
+`cu-rules validate audit`, from the project root. The cu self guard passes it; it refuses an
+interpreter run on the cached script (`python3 <cache>/tools/pipeline_validator.py`). The program
+accepts only those three forms (any other argument, `--root` included, exits 2), uses the current
+folder as the root, and runs the validator under a fixed system Python 3.8+ that imports PyYAML,
+else the project's existing `.venv` Python; with neither it exits 2 and says PyYAML is missing. A
+variable set before it reaches the validator: an S5 `verify` run with `COPPER_S5_BASELINE=1` skips
+the default-branch gate and is never S5 evidence (see Security review below).
+
 **Three actions**:
 
 | Action   | Invocation                                                                | When Used                                                                                                                                                                                                                      |

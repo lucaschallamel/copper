@@ -31,12 +31,14 @@ from self_guard_rules import (  # noqa: E402
     edit_result,
     git_config_writes,
     judge_settings,
+    read_call,
     read_text,
 )
 from self_guard_shell import (  # noqa: E402
     ASSIGNMENT,
     GLOB,
     assigned,
+    call_facts,
     copies_over,
     inline_program,
     lex,
@@ -49,7 +51,6 @@ from self_guard_shell import (  # noqa: E402
 )
 from self_guard_state import Guard, home_of  # noqa: E402
 
-RUNS_TEXT = re.compile(r"[$`]|[<>]\(")  # `$(..)`, `eval "$x"`, `source <(..)`
 EXPANDS = re.compile(r"`|\$(?![A-Za-z_]\w*|\{[A-Za-z_]\w*\})")
 
 
@@ -163,11 +164,11 @@ def _judge_shell(command: str, guard: Guard, depth: int = 0) -> None:
 
 
 def _plain(command: str, words: list[str]) -> bool:
-    """Nothing in the call can rename or prime the program it runs (S5 delta): every
-    other command only reads; no `$`, backtick or `<(`; no `X=1` (`PATH=`)."""
-    others = [s for s, _ in lex(command) if s != words and not reads_only(s)]
-    assigns = any(map(ASSIGNMENT.match, words))
-    return not RUNS_TEXT.search(command) and not others and not assigns
+    """Nothing else in the call runs, renames or primes the program (S5 delta)."""
+    found, runs_text = call_facts(command)
+    if any(map(ASSIGNMENT.match, words)) or found - {tuple(words)}:
+        return False  # each fact is computed once per call (S5 delta #2)
+    return not runs_text
 
 
 def _judge_settings_words(
@@ -243,8 +244,10 @@ def _judge_call(tool: str, given: dict, guard: Guard) -> None:
         _judge_file(tool, given, guard)
         return
     command = given.get("command")
-    if isinstance(command, str) and tool == "PowerShell":
-        command = command.replace("\\", "/")  # S5 #4: Windows paths
+    if isinstance(command, str):
+        command = read_call(tool, command)  # S5 #4 paths, TD-237 D11, length cap
+        if command is None:
+            return  # only readers on a guarded path: the bash reading cannot add
     if not isinstance(command, str):  # run-6 deferred: nothing to judge
         if TARGET.search(json.dumps(given)):
             raise Refused("the guard cannot tell which command this call runs")

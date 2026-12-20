@@ -42,15 +42,84 @@ if [ "$1" = push-guard ]; then
   key='"command":' end='"description":'  # the command, not cwd or other fields
   cmd=${input#*"$key"}
   cmd=${cmd%%"$end"*}
-  case "$cmd" in *git* | *push* | *send-pack*) ;; *) exit 0 ;; esac  # TD-209: aliases
+  bs='\' flat_max=600
+  case "$input" in  # the PowerShell tool always reaches the guard (S4 #1)
+    *'"tool_name":"PowerShell"'* | *'"tool_name": "PowerShell"'*) ;;
+    *)
+      bare=$cmd  # TD-237 S5: without the quotes and backslashes the shell drops
+      case "$cmd" in *"$bs"* | *"'"* | *'"'*)  # no tr: judged (fail closed)
+        bare=$(printf '%s' "$cmd" | tr -d "$bs$bs'\"") || bare=git ;;
+      esac
+      case "$cmd" in *"\$'"*) bare=git ;; esac  # ANSI-C `$'\x67it'` (S5 delta #1)
+      case "$bare" in *[a-zA-Z]'$'*) bare=git ;; esac  # `g$()it`: an empty expansion
+      case "$bare" in  # TD-209 aliases; TD-237 hook skips, git in any case or quoted;
+        *[gG][iI][tT]* | *push* | *send-pack* | *no-v* | *commit* | *'`'* | *[*?[]* | \
+          *'{'*,*'}'* | *'{'*..*'}'*) ;;  # S5 delta #1: braces build `{gi,}t`
+        *) exit 0 ;;  # S5: a glob may name git (`/usr/bin/gi[t] pu''sh`)
+      esac
+      ;;
+  esac
   rc=1  # a missing guard file is "could not run", never Python's exit 2 (S7 W3)
   if [ -f "$script" ]; then
     printf '%s' "$input" | run_isolated  # run-7 #1: as the self guard
     rc=$?
   fi
   case "$rc" in 0 | 2) exit "$rc" ;; esac
-  case "$cmd" in
-    *git*push* | *git*send-pack*)
+  skip=  # TD-237 AC2 (D5): wide, fail closed, no git name needed (S4 #6)
+  case "$input" in  # PowerShell can build git, a skip or a push from pieces (S4 #1)
+    *'"tool_name":"PowerShell"'* | *'"tool_name": "PowerShell"'*) skip=1 ;;
+  esac
+  flat=$cmd
+  if [ "${#cmd}" -gt "$flat_max" ]; then
+    # shortcut: flattening costs quadratic time in sh, so a long call naming a
+    # skipper is refused unread; upgrade if long calls without Python matter
+    case "$cmd" in
+      # `*no-v*` alone: `git<TAB>am --no-verify` has no spaced skipper word
+      *push* | *commit* | *merge* | *rebase* | *pull* | *no-v*) skip=1 ;;
+    esac
+  else
+    # quotes, escapes and `$` gone, JSON's \\ (a backslash) first, then \t and \n
+    # as spaces, so `g''it`, `--\no-verify` and a tab read as the shell runs them
+    while :; do
+      case "$flat" in
+        # a backslash then a newline (four JSON characters) joins two words, as sh does
+        *"$bs$bs$bs"n*) flat=${flat%%"$bs$bs$bs"n*}${flat#*"$bs$bs$bs"n} ;;
+        *"$bs$bs"*) flat=${flat%%"$bs$bs"*}${flat#*"$bs$bs"} ;;
+        *"$bs"[tn]*) flat=${flat%%"$bs"[tn]*}" "${flat#*"$bs"[tn]} ;;
+        # run-22: an expansion the shell may empty goes whole (`pu$@sh`, `co${x}mmit`)
+        *'$('*')'*) rest=${flat#*'$('}; flat=${flat%%'$('*}${rest#*')'} ;;
+        *'${'*'}'*) rest=${flat#*'${'}; flat=${flat%%'${'*}${rest#*'}'} ;;
+        *'$'[@*]*) flat=${flat%%'$'[@*]*}${flat#*'$'[@*]} ;;
+        *[\\\'\"\$]*) flat=${flat%%[\\\'\"\$]*}${flat#*[\\\'\"\$]} ;;
+        *) break ;;
+      esac
+    done
+  fi
+  case "$flat" in
+    *push* | *commit* | *merge* | *rebase* | *pull* | *' am '*)
+      case "$flat" in *no-v* | *'{'*,*'}'* | *'{'*..*'}'*) skip=1 ;; esac
+      ;;
+  esac
+  case "$cmd" in *"\$'"*) skip=1 ;; esac  # ANSI-C text may spell any word (S5)
+  case "$flat" in *[gG][iI][tT]*no-v* | *no-v*[gG][iI][tT]*) skip=1 ;; esac  # D5
+  case "$flat" in
+    *commit*)
+      case "$cmd" in *"\$'"*) skip=1 ;; esac  # `$'-\x6e'`: ANSI-C text (S4 r2 F7)
+      set -f  # word splitting as sh does it: hooks.json runs this file with sh
+      for w in $flat; do
+        case "$w" in --*) ;; -*n*) skip=1 ;; esac
+      done
+      set +f
+      ;;
+  esac
+  if [ -n "$skip" ]; then
+    echo "cu push guard: refused a git hook bypass: the guard could not run (no" \
+      "Python 3.8+, or it failed) and this call may skip the git hooks" \
+      "(--no-verify, commit -n). Never skip a hook; fix what it reports." >&2
+    exit 2
+  fi
+  case "$flat" in  # quote-split or upper-case git too (S4 r2 F3)
+    *[gG][iI][tT]*push* | *[gG][iI][tT]*send-pack*)
       echo "cu push guard: refused: the guard could not run (no Python 3.8+," \
         "or it failed) and this call may run git push. Never push directly" \
         "to main or master; push a feature branch and open a pull request." >&2
@@ -86,8 +155,14 @@ if [ "$1" = self-guard ]; then
       *[pP][rR][eE]-[pP][uU][sS][hH]* | *[gG][uU][aA][rR][dD]_[iI][nN][sS][tT]* | \
       *.[gG][iI][tT]* | *.[cC][lL][aA][uU][dD][eE]* | \
       *'*'* | *'?'* | *'['* | *'{'* | \
-      *[gG][iI][tT]*[cC][lL][eE][aA][nN]*) ;;
-    *) exit 0 ;;
+      *[gG][iI][tT]*[cC][lL][eE][aA][nN]* | *'`'* | *"\$'"* | \
+      *[a-zA-Z./_-]'$'*) ;;  # TD-237: pwsh, ANSI-C, `.gi$()t` (an empty expansion)
+    *)
+      case "$input" in  # TD-237 S4 #1: PowerShell may build the path it writes
+        *'"tool_name":"PowerShell"'* | *'"tool_name": "PowerShell"'*) ;;
+        *) exit 0 ;;
+      esac
+      ;;
   esac
   rc=1  # a missing guard file is "could not run", never Python's exit 2
   if [ -f "$script" ]; then
@@ -98,9 +173,44 @@ if [ "$1" = self-guard ]; then
   fi
   case "$rc" in 0 | 2) exit "$rc" ;; esac
   msg="cu self guard: refused: the guard could not run (no Python 3.8+, or it failed)"
-  msg="$msg and this call names the cu plugin, a settings file or the pre-push guard"
+  msg="$msg and this call names the cu plugin, a settings file or the pre-push guard,"
+  msg="$msg or is PowerShell, which may build such a path"
   msg="$msg (the call: $text). The agent never switches off its own guards; run it"
   printf '%s\n' "$msg yourself, in your own terminal." >&2  # AC3, verbatim (S7)
+  exit 2
+fi
+if [ "$1" = validate ]; then
+  shift
+  usage() {
+    echo "usage: cu-rules validate verify <story> <stage> | status <story> | audit" >&2
+    exit 2
+  }
+  matches() {  # one line only: grep -x would accept any line of several
+    case "$1" in '' | *'
+'*) return 1 ;; esac
+    printf '%s\n' "$1" | grep -Eqx "$2"
+  }
+  case "$#:$1" in 3:verify | 2:status | 1:audit) ;; *) usage ;; esac
+  if [ "$#" -ge 2 ]; then matches "$2" '[A-Z]{2,4}-[0-9]{1,4}[a-z]?' || usage; fi
+  if [ "$#" -eq 3 ]; then matches "$3" 'S([0-9]|10)_[A-Z_]{2,40}' || usage; fi
+  script="$here/../tools/pipeline_validator.py"
+  ok='import tarfile, yaml; tarfile.data_filter'  # S5 needs the data filter (3.11.4+)
+  for py in /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3 python3 python; do
+    if command -v "$py" >/dev/null 2>&1 && "$py" -I -c "$ok" 2>/dev/null; then
+      exec "$py" -I "$script" "$@" --root "$PWD"
+    fi
+  done
+  if command -v py >/dev/null 2>&1 && py -3 -I -c "$ok" 2>/dev/null; then
+    exec py -3 -I "$script" "$@" --root "$PWD"
+  fi
+  for py in "$PWD/.venv/bin/python" "$PWD/.venv/Scripts/python.exe"; do  # never made
+    if [ -f "$py" ] && "$py" -I -c "$ok" 2>/dev/null; then
+      exec "$py" -I "$script" "$@" --root "$PWD"
+    fi
+  done
+  echo "cu-rules validate: no Python with PyYAML and tarfile.data_filter (3.11.4+)" \
+    "found (tried /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3 python3 python, py -3, .venv); install PyYAML for one of them, not with" \
+    "pip install --user: the validator runs isolated, -I (TD-226)" >&2
   exit 2
 fi
 run "$@"

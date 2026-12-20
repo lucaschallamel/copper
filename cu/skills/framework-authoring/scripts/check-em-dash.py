@@ -55,7 +55,7 @@ SKIP_DIRS = {
     ".mypy_cache",
     ".pytest_cache",
     ".ruff_cache",
-    ".claude",  # Git-ignored generated artifact (compiled via deploy.regenerate)
+    ".claude",  # Git-ignored: local Claude Code settings and installed plugin rules
 }
 
 # Root only: a nested `dist/` may hold an adopter's tracked docs (TD-221).
