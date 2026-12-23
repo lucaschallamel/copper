@@ -42,14 +42,18 @@ Resolve the transcript path FIRST. Never run the script with an empty argument:
 3. Otherwise, pick the newest unprocessed file under `_voice-memos/` (one with no sibling
    `_formatted.md`).
 
-Then run the formatter with the Bash tool, using **`python3`** and the framework tools directory
-that exists in THIS deployment. The snippet below auto-detects it , do not hardcode one host's
-directory, because each deployment has only its own:
+Then run the formatter with the Bash tool, alone in its call. On Claude Code run it as a program:
+the cu self guard refuses an interpreter given a file of the plugin.
 
 ```bash
-# Auto-detect the host framework tools dir (${CLAUDE_PLUGIN_ROOT}/tools on Claude Code, else ${CLAUDE_PLUGIN_ROOT}/tools):
-TOOLS="$([ -d ${CLAUDE_PLUGIN_ROOT}/tools ] && echo ${CLAUDE_PLUGIN_ROOT}/tools || echo ${CLAUDE_PLUGIN_ROOT}/tools)"
-python3 "$TOOLS/format_transcript.py" "<resolved-input>" --sentences 5
+${CLAUDE_PLUGIN_ROOT}/tools/format_transcript.py "<resolved-input>" --sentences 5
+```
+
+On a host other than Claude Code only (there the guard refuses this form), run it with
+**`python3`**:
+
+```bash
+python3 ${CLAUDE_PLUGIN_ROOT}/tools/format_transcript.py "<resolved-input>" --sentences 5
 ```
 
 This creates `[filename]_formatted.md` with line breaks every 5 sentences. If no transcript can be

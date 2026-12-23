@@ -14,6 +14,7 @@ import json
 import os
 import re
 import sys
+from functools import lru_cache
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -50,6 +51,7 @@ from self_guard_shell import (  # noqa: E402
     walk,
 )
 from self_guard_state import Guard, home_of  # noqa: E402
+from self_guard_text import past_comments, readable  # noqa: E402
 
 EXPANDS = re.compile(r"`|\$(?![A-Za-z_]\w*|\{[A-Za-z_]\w*\})")
 
@@ -58,6 +60,24 @@ def quiet(words: list[str]) -> bool:
     """Only assignments, each `$` a plain `$NAME`/`${NAME}`: `$(..)`, `$'..'`, `$[..]`,
     `${x@P}`, `${a[..]}` can run a command (S4 r3 #1, S5 F2), as can `env -S..` (S5)."""
     return all(ASSIGNMENT.match(w) and not EXPANDS.search(w) for w in words)
+
+
+@lru_cache(maxsize=1 << 16)
+def _names(word: str, kind: str, here: str, guard: Guard, deep: bool = True) -> bool:
+    """`names_path` once per word: one call repeats a word thousands of times (BUG-421).
+    Each call has its own `Guard`, so no answer outlives the call it was given for."""
+    paths = guard.files | guard.runner if kind == "deep" else getattr(guard, kind)
+    return names_path(word, paths, here, deep)
+
+
+@lru_cache(maxsize=1 << 16)
+def _named_settings(word: str, here: str, guard: Guard) -> bool:
+    # a look-up that raises is not caught: `_judge_named` then refuses the call
+    return (
+        _names(word, "settings", here, guard)
+        or _names(word, "homes", here, guard, deep=False)
+        or claude_settings(Path(here, os.path.expanduser(word)).resolve())
+    )
 
 
 # --- the file tools ------------------------------------------------------------------
@@ -177,10 +197,8 @@ def _judge_settings_words(
     if runs is None:  # BUG-419 AC2: a cache file run or read is no write
         runs = run_positions(words) if _plain(command, words) else set()
     named = any(
-        names_path(w, guard.settings, here)
-        or (i not in runs and names_path(w, guard.cache, here))
-        or names_path(w, guard.homes, here, deep=False)
-        or claude_settings(Path(here, os.path.expanduser(w)).resolve())
+        _named_settings(w, here, guard)
+        or (i not in runs and _names(w, "cache", here, guard))
         for i, w in enumerate(words)
     )
     if named or (".claude" in command and set(words) & set(SETTINGS_NAMES)):
@@ -209,7 +227,6 @@ def _judge_hook(
 ) -> None:
     if UNINSTALL.search(command):
         raise Refused("it uninstalls the cu pre-push guard")
-    deep = guard.files | guard.runner
     names = {p.name for p in guard.folders if p.name.startswith(".")}  # .git, .husky
     for words, here in walk(segments, guard.cwd, grouped):
         editor = any(w.startswith(("GIT_EDITOR=", "EDITOR=")) for w in words)
@@ -228,14 +245,13 @@ def _judge_hook(
         if any(Path(w.rstrip("/")).name in names for w in words[1:]):
             raise Refused("it copies or moves over a folder that holds the cu guard")
         if any(
-            names_path(w, guard.configs, here) or w.endswith(".gitconfig")
-            for w in words
+            _names(w, "configs", here, guard) or w.endswith(".gitconfig") for w in words
         ):
             raise Refused(
                 "it writes git's config, which can move the cu pre-push guard"
             )
-        hooked = any(names_path(w, deep, here) for w in words)
-        if hooked or any(names_path(w, guard.folders, here, deep=False) for w in words):
+        hooked = any(_names(w, "deep", here, guard) for w in words)
+        if hooked or any(_names(w, "folders", here, guard, deep=False) for w in words):
             raise Refused("it changes or removes the cu pre-push guard")
 
 
@@ -252,9 +268,33 @@ def _judge_call(tool: str, given: dict, guard: Guard) -> None:
         if TARGET.search(json.dumps(given)):
             raise Refused("the guard cannot tell which command this call runs")
         return
+    _judge_named(command, guard)
+    if tool != "PowerShell":
+        _judge_past_comments(given["command"], guard)
+
+
+def _judge_named(command: str, guard: Guard) -> None:
     # the shim's prefilter holds the same words and globs (run-6 #7)
     if TARGET.search(command) or GLOB.search(command) or "{" in command:
-        _judge_shell(command, guard)
+        try:
+            _judge_shell(command, guard)
+        except Refused:
+            raise
+        except Exception as error:  # `judge` reads the raw call: encoded names pass
+            raise Refused("the guard could not check this call") from error
+
+
+def _judge_past_comments(command: str, guard: Guard) -> None:
+    """What the lexer dropped after a `#` (BUG-421 S5). It only adds refusals: the call
+    itself is judged first."""
+    texts, in_doubt = past_comments(command)
+    judged = [text for text in texts if readable(text)]
+    for text in judged:
+        _judge_named(read_call("Bash", text), guard)
+    unread = (texts and not judged) or not readable(in_doubt)
+    if unread and TARGET.search(command):
+        # a shell still runs the lines before a quote left open
+        raise Refused("it names a guarded file and leaves a quote open")
 
 
 def judge(raw: str) -> str | None:
