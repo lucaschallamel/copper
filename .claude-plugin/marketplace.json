@@ -9,7 +9,7 @@
       "description": "COPPER core: the white-label framework's skills, agents, commands and rules",
       "name": "cu",
       "source": "./cu",
-      "version": "4.5.0"
+      "version": "4.5.1"
     },
     {
       "description": "Shared cascade-style document transformation handler used by document-processing skills.",
