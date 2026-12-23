@@ -52,7 +52,7 @@ would otherwise carry a payload out with the salt).
 
 RULE MATRIX , the single statement of what this gate does (S7 C4).
 
-There are 8 exemption surfaces and 6 refusal sites. Each was added by a named review
+There are 9 exemption surfaces and 6 refusal sites. Each was added by a named review
 finding and is individually defensible, but predicting whether a given file is scanned
 should not require reading 600 lines plus three review artefacts. This table is that
 map; keep it correct when changing a rule.
@@ -64,7 +64,8 @@ map; keep it correct when changing a rule.
 
   REFUSE (exit 1)                                 kits/    docs-copper/roadmap/
     absolute home path (POSIX + Windows)          yes      yes, except dated records
-    FILLED Rule 00 (user-profile file)            yes      yes
+    FILLED Rule 00 (user-profile file)            yes, except a personal kit's own
+                                                  (FLAGGED on every run); docs: yes
     salted denylist hit                           yes      yes
     never-migrate path reference                  yes      EXEMPT (prose, C7)
     unsupported personal-profile slot reference   yes      EXEMPT (prose, C1)
@@ -90,6 +91,10 @@ WHY THE EXEMPTIONS EXIST , each is a distinction, not a hole:
   * dated records (C7)    , dev journals and closed audit trails are immutable by
     convention; their logins are already public in git history, so redacting them would
     destroy an accurate record without un-publishing anything.
+  * a personal kit (US-423) , a kit whose folder AND kit.md name a personal namespace
+    (`lc`) exists to carry its owner's profile. Exempt from the FILLED Rule 00 refusal
+    only, never silently. It holds only while the source repository and the kit's
+    marketplace are private (ADR-053 D9).
   * placeholder logins    , `<name>`, `${VAR}`, XXX, and documentation personas are
     conventions, not machine paths. Must consume the WHOLE segment (F1: `USERNAME2` is
     a real login that merely starts with a placeholder word).
@@ -148,7 +153,8 @@ _SELF_PATTERN_MARKER = re.compile(
 # BINARY denylist: read everything EXCEPT known-binary suffixes, so a new text format
 # is covered by default instead of silently unscanned. SEC-001's own residual said
 # "extend the set as kits gain such assets" , they already had.
-# US-352 C7 (S5 A4): the egress boundary is the PUBLIC GIT REMOTE, not `kits/`.
+# US-352 C7 (S5 A4): the egress boundary is the GIT REMOTE, not `kits/`, and it is
+# treated as public, whatever its visibility is today.
 # `kits/` was inherited from SEC-001 without asking where the boundary actually is ,
 # `docs-copper/` is 1,677 tracked files, equally public, and already contains a
 # never-migrate vault path (the US-352 story itself).
@@ -359,8 +365,14 @@ _RULE00_RE = re.compile(
     r"|(?:^|/)rules/00[-_][^/]*\.(?:md|ya?ml|txt)$",
     re.IGNORECASE,
 )
+# US-423 S5: the marker counts only where a template PUTS it , a slot comment opening
+# its line, or a placeholder standing as a value (after a colon, or alone in a table
+# cell). One sentence that merely named the placeholder used to exempt a filled profile.
 _UNFILLED_RULE00_RE = re.compile(
-    r"<!--\s*identity:slot:|\[TO BE CONFIGURED\]", re.IGNORECASE
+    r"^\s*(?:>\s*)?<!--\s*identity:slot:"
+    r"|:[*\s]*\[TO BE\s+CONFIGURED\]"
+    r"|\|[*\s]*\[TO BE\s+CONFIGURED\][*\s]*\|",
+    re.IGNORECASE | re.MULTILINE,
 )
 # Fields that indicate a Rule 00 has been FILLED IN with a real person.
 # The value must be a REAL one , `**Full Name**: [TO BE CONFIGURED]` is the
@@ -370,6 +382,21 @@ _FILLED_IDENTITY_RE = re.compile(
     r"Political|Marital|Family)(?:\*\*)?\s*:\s*(?!\[|\{\{|<|TO BE|TBD|N/A)\S",
     re.IGNORECASE | re.MULTILINE,
 )
+# The same signal in the shapes the list above misses (US-423 S5): a personal label in
+# a table row, an email address, an international phone number.
+_FILLED_CONTACT_RE = re.compile(
+    r"^\s*\|[*\s]*(?:Full Name|E-?mail|Phone|Mobile|Address|Location|Citizenship|"
+    r"Nationality|Permit|Date of Birth)\b[^|\n]*\|\s*(?!\[|\{\{|<|TO BE|TBD|N/A|\||-)\S"
+    r"|[\w.+-]+@[\w-]+\.[\w.-]*\w"
+    r"|\+\d{1,3}(?:[\s().-]*\d){7,}",
+    re.IGNORECASE | re.MULTILINE,
+)
+# US-423: the ONE exemption from the Rule 00 refusal, and only from that one. A kit of a
+# personal namespace exists to carry its owner's profile and ships only to a private
+# marketplace. The folder and the kit's own namespace must agree, and every use is
+# reported. A test holds the set equal to the one in deploy/kit/namespaces.py.
+PERSONAL_NAMESPACES = ("lc",)
+_PERSONAL_KIT_RE = re.compile(rf"^kits/(({'|'.join(PERSONAL_NAMESPACES)})-[^/]+)/")
 # FLAG: a heading that typically introduces personal content.
 _PERSONAL_HEADING_RE = re.compile(
     r"^#{1,6}\s+.*\b(values|personal|identity|background|beliefs)\b",
@@ -623,6 +650,21 @@ def _scannable_config_text(text: str) -> str:
     return json.dumps(scannable, ensure_ascii=False)
 
 
+def _is_personal_kit(rel: str, root: Path) -> bool:
+    """True iff the asset is in a kit whose folder AND kit.md name such a namespace."""
+    m = _PERSONAL_KIT_RE.match(rel)
+    if m is None:
+        return False
+    try:
+        meta = (root / "kits" / m[1] / "kit.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    front = re.match(r"---\n(.*?)\n---", meta, re.DOTALL)
+    return front is not None and re.findall(
+        r"^namespace:\s*['\"]?([\w-]+)", front[1], re.MULTILINE
+    ) == [m[2]]
+
+
 def check_file(path: Path, root: Path, cfg: dict, words, ngrams) -> tuple[list, list]:
     """Return (refusals, flags) for one asset. FAIL CLOSED on an unreadable in-scope
     asset , an asset the gate cannot READ is an asset it cannot clear."""
@@ -678,9 +720,16 @@ def check_file(path: Path, root: Path, cfg: dict, words, ngrams) -> tuple[list, 
     text = text.translate(_ZERO_WIDTH)
 
     if rule00 and (
-        _FILLED_IDENTITY_RE.search(text) or not _UNFILLED_RULE00_RE.search(text)
+        _FILLED_IDENTITY_RE.search(text)
+        or _FILLED_CONTACT_RE.search(text)
+        or not _UNFILLED_RULE00_RE.search(text)
     ):
-        refusals.append(f"{rel}: FILLED rule-00 user-profile file inside kit content")
+        if _is_personal_kit(rel, root):
+            flags.append(f"{rel}: FILLED rule-00 profile ALLOWED, personal kit")
+        else:
+            refusals.append(
+                f"{rel}: FILLED rule-00 user-profile file inside kit content"
+            )
     # SPEC.md DOCUMENTS the marker (in the warning that forbids its use); a kit asset
     # would PLACE it for resolution. Narrow, path-anchored, and scoped to THIS rule
     # only , everything else in SPEC.md is still scanned (the F0 lesson: never exempt

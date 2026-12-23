@@ -1,8 +1,8 @@
 ---
 name: framework-authoring
 description: Framework-internal authoring skill providing templates and guidance for creating rules, definition-of-done documents, meeting minutes, and other framework-native artefacts. Use when creating, reviewing, or maintaining framework governance documents.
-version: 1.13.0
-last_updated: '2026-12-16'
+version: 1.13.1
+last_updated: '2026-12-23'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: framework maintainers | Secondary: any agent creating framework governance documents'
 ---
@@ -186,11 +186,11 @@ job. `sign_tree` also runs it before minting, so a signature is never created ov
 corpus.
 
 **Two detectors, deliberately different severities.** REFUSE (fatal): an absolute home path (POSIX
-and Windows forms), a FILLED Rule 00 inside kit content, a salted-denylist hit, a `never-migrate`
-path reference, a symlink, an unreadable in-scope asset. FLAG (counted, never fatal): a
-values/personal heading, an authorship key naming an individual. The split is borrowed from
-`publish_gate.py` , heuristic suspicion is for humans to judge, and a permanently red gate only
-trains click-through.
+and Windows forms), a FILLED Rule 00 inside kit content (allowed, and reported, only in a kit of a
+personal namespace such as `lc`), a salted-denylist hit, a `never-migrate` path reference, a
+symlink, an unreadable in-scope asset. FLAG (counted, never fatal): a values/personal heading, an
+authorship key naming an individual. The split is borrowed from `publish_gate.py` , heuristic
+suspicion is for humans to judge, and a permanently red gate only trains click-through.
 
 **It makes no semantic claim.** "Political affiliation" and "religious belief" are OPEN classes: a
 regex for belief either misses (fail-open) or over-fires (unusable). The gate detects the SHAPE of a

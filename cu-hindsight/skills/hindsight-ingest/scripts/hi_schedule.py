@@ -12,6 +12,8 @@ import shlex
 import sys
 from pathlib import Path
 
+from hi_state import private_dir
+
 LABEL = "hindsight-ingest"
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 
@@ -122,7 +124,7 @@ def stage(
         raise ValueError("--at must be HH:MM (24 h)")
     build = launchd if platform == "darwin" else systemd
     files = build(bank, script, vault, env_file, at, python)
-    staging.mkdir(parents=True, exist_ok=True)
+    private_dir(staging)  # the user installs what is written here
     for name, body in files.items():
         (staging / name).write_text(body, encoding="utf-8")
     return files, install_commands(files, staging, platform)

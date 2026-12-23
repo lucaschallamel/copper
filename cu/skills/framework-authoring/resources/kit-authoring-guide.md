@@ -27,8 +27,8 @@ on `kits/cascade-handler/`).
 > hand-authors do not meet it by default (S5 G1).
 
 - **Frontmatter**: required keys `schema: kit/1.0`, `slug`, `title`, `summary`, `version`. COPPER
-  kits also set `namespace` (registry code: `cm`/`ra`/`gd`/`qd`/`st`) and usually `tier` and
-  `targets`.
+  kits also set `namespace` (registry code: `cm`/`ra`/`gd`/`qd`/`st`/`lc`, `lc` being one person's)
+  and usually `tier` and `targets`.
 - **Prefix-free slugs**: names in `slug`, `includes`, and `dependencies.kits[].slug` are NEUTRAL ,
   no `ra-`/`ta-` prefix. The adapter applies the per-target prefix at compile time (ADR-018). The
   on-disk OpenCode assets are prefixed (`ra-*`); the kit.md references their neutral names.

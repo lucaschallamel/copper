@@ -1,8 +1,8 @@
 ---
 name: hindsight-ingest
 description: Ingest an Obsidian vault's Markdown notes into the vault's own Hindsight memory bank and keep it in sync, behind a local secret gate. Use when setting up shared agent memory for a vault, sending a folder, previewing what would be redacted, forgetting notes, or scheduling nightly sync.
-version: 1.1.0
-last_updated: '2026-10-25'
+version: 1.1.1
+last_updated: '2026-12-21'
 maintained_by: Lucas Challamel
 ---
 
@@ -89,6 +89,10 @@ python3 -I $S --vault ~/vault schedule --at 02:30
   prints the install commands for the user to run; it never enables anything. Credentials go in an
   env file the user creates with mode 600. Re-run `schedule` after the kit is updated, since the
   script path may change.
+- `HINDSIGHT_STATE_HOME` (optional) moves the tool's state and log to a folder of the user's choice,
+  given as an absolute path (`~` is expanded; a relative one is refused). Set it before the first
+  `send`, and in the env file too: a scheduled run reads only that file, and with a different value
+  it starts from empty state.
 
 ## Forgetting
 

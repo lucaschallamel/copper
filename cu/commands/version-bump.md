@@ -69,13 +69,13 @@ approval.
    exits 0, and keep the accepted shas (the full 40 characters the script prints) and reasons for
    the release PR body (Phase 4). Exit 2: not checked; stop and report why.
 
-4. **Published `cu`**: `uv run python -m deploy.plugin check --remote` (it clones the three
-   marketplaces into a temporary folder with the user's existing git credentials, Decision Q8; never
-   ask for a token). Each row reads plugin, marketplace, built version, published version, verdict;
-   read the published version (the fourth column) on the `cu` row: the new version must be above it
-   as well as above every track (a marketplace can be ahead of the tracks, the 4.1.0 trap). If the
-   requested bump does not get there, ask the user for an explicit `X.Y.Z` that does. Exit 2: not
-   checked; stop and report why. Other rows are dealt with in Phase 3.
+4. **Published `cu`**: `uv run python -m deploy.plugin check --remote` (it clones every marketplace
+   into a temporary folder with the user's existing git credentials, Decision Q8; never ask for a
+   token). Each row reads plugin, marketplace, built version, published version, verdict; read the
+   published version (the fourth column) on the `cu` row: the new version must be above it as well
+   as above every track (a marketplace can be ahead of the tracks, the 4.1.0 trap). If the requested
+   bump does not get there, ask the user for an explicit `X.Y.Z` that does. Exit 2: not checked;
+   stop and report why. Other rows are dealt with in Phase 3.
 5. **Release date**: today, `YYYY-MM-DD`.
 6. **Release branch**: `git checkout -b release/vX.Y.Z`.
 
@@ -210,8 +210,10 @@ Run from the tag: `git checkout vX.Y.Z` (detached at the released commit), so th
 publish records is the released commit and `drift` can rebuild it; `git checkout main` when done.
 The scratch root is outside the repository (publish refuses one inside it).
 
-1. **Clone** the three marketplace repositories into a new folder, `<scratch>/mk`, which must not
-   exist yet (the private ones use the user's existing git credentials; never ask for a token):
+1. **Clone** every marketplace repository into a new folder, `<scratch>/mk`, which must not exist
+   yet. Each repository must already exist, a new tier's too (created by hand, private unless the
+   tier is public): one that is missing stops the clone for every tier (the private ones use the
+   user's existing git credentials; never ask for a token):
 
    ```bash
    uv run python -c "from pathlib import Path; from deploy.plugin.drift import clone_remotes; clone_remotes(Path('<scratch>/mk'))"

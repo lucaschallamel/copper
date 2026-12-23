@@ -1,8 +1,8 @@
 ---
 name: kit-authoring
 description: Draft a schema-valid kit.md plus skill source from existing material , a local directory, the current session's context, a doc URL, or pasted notes. Use when authoring a NEW kit without hand-writing the frozen kit/1.0 format, while the draft is still schema-validated and human- reviewed like any hand-written source. **Also carries the asset quality standard** , the size budgets, MECE, relevance, precision and currency rules governing EVERY kit asset, drafted or hand-written, plus the reviewer checklist. Tier-2 white-label core (no organisation identity).
-version: 1.6.1
-last_updated: '2026-10-28'
+version: 1.6.2
+last_updated: '2026-12-23'
 maintained_by: Lucas Challamel
 ---
 
@@ -59,7 +59,7 @@ interview is an aid, never a gate.
    | Question (ask the author)                                                                                                     | kit-1.0 key         |
    | ----------------------------------------------------------------------------------------------------------------------------- | ------------------- |
    | "What is the kit's short slug (kebab-case)?"                                                                                  | `slug`              |
-   | "Which namespace , cm / rg / ta / gd / qd?"                                                                                   | `namespace`         |
+   | "Which namespace , cm / ra / gd / qd / st / lc?"                                                                              | `namespace`         |
    | "Title and one-line summary?"                                                                                                 | `title` / `summary` |
    | "Starting version (semver, e.g. 0.1.0)?"                                                                                      | `version`           |
    | "Which tier , 1 config / 2 core / 3 identity / 4 capability?"                                                                 | `tier`              |

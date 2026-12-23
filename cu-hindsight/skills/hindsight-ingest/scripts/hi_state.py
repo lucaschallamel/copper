@@ -39,6 +39,17 @@ def state_dir(
     home: Path | None = None,
 ) -> Path:
     home = home or Path.home()
+    # BUG-422 D12: an explicit override wins everywhere, so a test sandbox (or a user
+    # who wants it) keeps state out of the real home. Unset, the paths are unchanged.
+    override = environ.get("HINDSIGHT_STATE_HOME")
+    if override:
+        try:
+            root = Path(override).expanduser()
+        except RuntimeError:  # `~name` for a user this machine does not have
+            root = Path(override)
+        if not root.is_absolute():  # it would follow the folder a run starts in
+            raise ValueError("HINDSIGHT_STATE_HOME must be an absolute path")
+        return root / APP / bank
     if platform == "darwin":
         base = home / "Library" / "Application Support"
     else:
