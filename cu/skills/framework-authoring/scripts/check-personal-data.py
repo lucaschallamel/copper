@@ -154,7 +154,8 @@ _SELF_PATTERN_MARKER = re.compile(
 # is covered by default instead of silently unscanned. SEC-001's own residual said
 # "extend the set as kits gain such assets" , they already had.
 # US-352 C7 (S5 A4): the egress boundary is the GIT REMOTE, not `kits/`, and it is
-# treated as public, whatever its visibility is today.
+# treated as public, whatever its visibility is today. The one exception, a personal
+# kit, rests on that remote being private: see PERSONAL_NAMESPACES.
 # `kits/` was inherited from SEC-001 without asking where the boundary actually is ,
 # `docs-copper/` is 1,677 tracked files, equally public, and already contains a
 # never-migrate vault path (the US-352 story itself).
@@ -344,6 +345,10 @@ _UNSUPPORTED_SLOT_RE = re.compile(
 _ZERO_WIDTH = dict.fromkeys(
     map(ord, "\u200b\u200c\u200d\u200e\u200f\ufeff\u2060"), None
 )
+# French typography and word processors put these around a colon: read them as spaces.
+_WIDE_SPACE = dict.fromkeys(
+    [0x00A0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000], " "
+)
 
 # REFUSE: a FILLED Rule 00 inside kit content. Rule 00 IS the user-profile file, but
 # core's own is the WHITE-LABEL TEMPLATE carrying the `identity:slot` marker , the very
@@ -377,24 +382,84 @@ _UNFILLED_RULE00_RE = re.compile(
 # Fields that indicate a Rule 00 has been FILLED IN with a real person.
 # The value must be a REAL one , `**Full Name**: [TO BE CONFIGURED]` is the
 # white-label template, not a filled profile (false positive on core's own Rule 00).
+# SEC-009: ONE list for both shapes, a field and a table row. Two lists drifted, and a
+# profile passed when it used a label only the other one had.
+PERSONAL_LABELS = (
+    "Name",
+    "Full Name",
+    "Primary Identity",
+    "Alias",
+    "Nationality",
+    "Citizenship",
+    "Religion",
+    "Political",
+    "Marital",
+    "Family",
+    "Email",
+    "E-mail",
+    "Phone",
+    "Mobile",
+    "Address",
+    "Location",
+    "Permit",
+    "Date of Birth",
+    "Birth date",
+)
+_LABELS = rf"(?:{'|'.join(PERSONAL_LABELS)})(?:e?s)?"
+# The WHOLE value must be a placeholder (or the next field start right after it): a
+# link, `N/Amelia` or `[mobile] 079` only begins like one. `[some text]` or
+# `<some text>` alone reads as unfilled.
+_NOT_A_VALUE = (
+    r"(?:\||(?:\[(?!\[)[^\[\]]{0,80}\]|\{\{[^{}\n]{0,80}\}\}|<[^<>\n]{0,80}>"
+    r"|TO BE(?:[ \t]+\w+)?|TBD|N/A|-+)[*_]{0,3}(?:[ \t]{0,9}[.,;])?[ \t]*"
+    r"(?:$|\||[*_]{1,3}[^*_\n|]{1,60}(?:[*_]{1,3}[ \t]*:|:[*_]{1,3})))"
+)
+# A header cell names a column; it is not somebody's detail.
+_COLUMN_WORDS = rf"(?:{_LABELS}|Value|Details?|Description|Role|Title|Focus|Notes?)"
+# People write more than the bare label ("Home address", "Phone (private)"), and core's
+# own template puts several emphasised fields on one line. The words around a label are
+# bounded, so a long line cannot stall the check. Not seen: details in prose, under a
+# column header, in HTML tags, after a dash instead of a colon, on a following line that
+# holds a colon itself, in a table row whose label is not in the first cell, beside a
+# label with two or more words before it and no emphasis, under a label written as a
+# heading, in a joined key (`full_name:`), in a row without a leading `|`, or in another
+# language.
+_EMPH = r"[*_]{1,3}"
+_FIELD = (
+    rf"(?<![\w*]){_EMPH}(?:[^*\n:|]{{0,40}}[^\w*\n:|])?{_LABELS}(?![^\W_])"
+    rf"[^*\n:|]{{0,40}}?(?:{_EMPH}[ \t]*:|:{_EMPH})"
+    rf"|^[> \t]*(?:(?:[-+*]|\d+[.)])[ \t]+)?(?:[\w-]+[ \t]+)?{_LABELS}"
+    r"(?:[ \t]+[\w()/-]+){0,3}[ \t]*:"
+)
+# The value stands on the same line, or below it as text or a list item, unless that
+# line is a field of its own.
+_LIST_MARK = r"(?:[-+*]|\d+[.)])[ \t]"
+_BEFORE_VALUE = (
+    rf"[ \t]*(?:(?:\n[> \t]*)+(?!#|[^\n:]*:)(?:{_LIST_MARK}+|(?!{_LIST_MARK})))?"
+    r"[*_]{0,3}"
+)
 _FILLED_IDENTITY_RE = re.compile(
-    r"^\s*(?:\*\*)?(?:Full Name|Primary Identity|Alias|Nationality|Religion|"
-    r"Political|Marital|Family)(?:\*\*)?\s*:\s*(?!\[|\{\{|<|TO BE|TBD|N/A)\S",
+    rf"(?:{_FIELD}){_BEFORE_VALUE}(?!{_NOT_A_VALUE})[^\s*_>]",
     re.IGNORECASE | re.MULTILINE,
 )
-# The same signal in the shapes the list above misses (US-423 S5): a personal label in
-# a table row, an email address, an international phone number.
+# `name:` is also the frontmatter's own key; there it is not a person.
+_FRONTMATTER_NAME_RE = re.compile(r"\A(---\n(?:(?!---\n)[^\n]*\n)*?)name:[^\n]*\n")
+# The same signal in the shapes a field misses (US-423 S5): a personal label in a table
+# row, an email address, an international phone number.
 _FILLED_CONTACT_RE = re.compile(
-    r"^\s*\|[*\s]*(?:Full Name|E-?mail|Phone|Mobile|Address|Location|Citizenship|"
-    r"Nationality|Permit|Date of Birth)\b[^|\n]*\|\s*(?!\[|\{\{|<|TO BE|TBD|N/A|\||-)\S"
-    r"|[\w.+-]+@[\w-]+\.[\w.-]*\w"
+    rf"^[> \t]*\|(?:[^|\n]{{0,40}}[^\w|\n])?{_LABELS}(?![^\W_])[^|\n]*\|"
+    rf"[*_\s]*(?!{_NOT_A_VALUE})"
+    rf"(?!{_COLUMN_WORDS}[*_\s]*\|)[^\s*_]"
+    r"|[\w.+-]{1,64}@[\w-]+\.[\w.-]*\w"
     r"|\+\d{1,3}(?:[\s().-]*\d){7,}",
     re.IGNORECASE | re.MULTILINE,
 )
 # US-423: the ONE exemption from the Rule 00 refusal, and only from that one. A kit of a
 # personal namespace exists to carry its owner's profile and ships only to a private
-# marketplace. The folder and the kit's own namespace must agree, and every use is
-# reported. A test holds the set equal to the one in deploy/kit/namespaces.py.
+# marketplace, from a source repository that stays private (ADR-053 D9; `deploy.plugin
+# push` stops when it is not, SEC-009). The folder and the kit's own namespace must
+# agree, and every use is reported. A test holds the set equal to the one in
+# deploy/kit/namespaces.py.
 PERSONAL_NAMESPACES = ("lc",)
 _PERSONAL_KIT_RE = re.compile(rf"^kits/(({'|'.join(PERSONAL_NAMESPACES)})-[^/]+)/")
 # FLAG: a heading that typically introduces personal content.
@@ -717,10 +782,10 @@ def check_file(path: Path, root: Path, cfg: dict, words, ngrams) -> tuple[list, 
                 ln for ln in text.splitlines() if not _SELF_PATTERN_MARKER.search(ln)
             )
     # F1: zero-width characters defeat the login character class.
-    text = text.translate(_ZERO_WIDTH)
+    text = text.translate(_ZERO_WIDTH | _WIDE_SPACE)
 
     if rule00 and (
-        _FILLED_IDENTITY_RE.search(text)
+        _FILLED_IDENTITY_RE.search(_FRONTMATTER_NAME_RE.sub(r"\1", text))
         or _FILLED_CONTACT_RE.search(text)
         or not _UNFILLED_RULE00_RE.search(text)
     ):

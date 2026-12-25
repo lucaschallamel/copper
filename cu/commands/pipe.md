@@ -496,8 +496,8 @@ At S4, S5 and S7, for every review profile, the review runs in two passes (US-39
 
 1. **Fresh reviewer first**: a separate subagent, never a fork or other context-inheriting mode,
    whose prompt carries paths only: the review command, the story file, the diff pinned at the
-   reviewed commit (`git diff <default branch>...<reviewed commit>`), the ADRs the story names, the
-   resource above, and, for `/cu:dod-verify`, the pipeline status output
+   reviewed commit by the template's command (it leaves out the author's records), the ADRs the
+   story names, the resource above, and, for `/cu:dod-verify`, the pipeline status output
    (`pipeline_validator.py status`). Never the build conversation, the S2 plan rationale, the
    author's self-review or earlier findings. Its report opens with an `## Inputs` section listing
    exactly what it was given.
@@ -554,7 +554,7 @@ After user disposition, record in pipeline YAML:
 S4_CODE_REVIEW:
   reviewed_commit: '<40-character SHA>'
   reviewers:
-    - 'Fresh reviewer: general-purpose subagent; inputs: story, git diff main...<sha>, ADR-0NN;
+    - 'Fresh reviewer: general-purpose subagent; inputs: story, template diff at <sha>, ADR-0NN;
       Verdict dictated: no'
     - 'Author pass after the fresh report'
   evidence:

@@ -32,9 +32,10 @@ rule. If your prompt names you as the fresh reviewer, do not start another revie
 author step: review, and report as the fresh reviewer.
 
 1. **Fresh reviewer**: a separate subagent (`general-purpose` on Claude Code), never a fork or other
-   context-inheriting mode, given paths only: this command, the story file, the diff against the
-   merge base, the ADRs the story names, the resource above. Never the build conversation, the plan
-   rationale, the author's self-review or earlier findings. Its report opens with `## Inputs`.
+   context-inheriting mode, given paths only: this command, the story file, the diff by the
+   template's command in that resource (it leaves out the author's records), the ADRs the story
+   names, the resource above. Never the build conversation, the plan rationale, the author's
+   self-review or earlier findings. Its report opens with `## Inputs`.
 2. **Author**: then adds findings the fresh reviewer did not raise.
 3. **One findings table and one risk register**, each finding tagged in a `Source` column.
 
@@ -166,7 +167,7 @@ the sandbox controls the skill lists; without them, it stays source-only and say
 ## Inputs
 
 - Reviewer: fresh subagent | Not independent: <reason>
-- Review command, story file, diff range, ADRs, any other prompt text (verbatim)
+- Review command, story file, diff command, ADRs, any other prompt text (verbatim)
 
 ## Executive Summary
 

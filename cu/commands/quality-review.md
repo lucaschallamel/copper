@@ -27,10 +27,11 @@ If your prompt names you as the fresh reviewer, do not start another reviewer an
 step: review, and report as the fresh reviewer.
 
 1. **Fresh reviewer**: start a separate subagent for this review, never a fork or other
-   context-inheriting mode, with a prompt of paths only (this command, the story file, the diff
-   against the merge base or the changed files, the ADRs the story names, the resource above). Never
-   pass the build conversation, the plan rationale, the author's self-review or earlier findings.
-   Its report opens with an `## Inputs` section listing exactly what it was given.
+   context-inheriting mode, with a prompt of paths only (this command, the story file, the diff by
+   the template's command in that resource (it leaves out the author's records), the ADRs the story
+   names, the resource above). Never pass the build conversation, the plan rationale, the author's
+   self-review or earlier findings. Its report opens with an `## Inputs` section listing exactly
+   what it was given.
 2. **Author**: the agent that loaded this command then reviews the same scope itself and adds
    findings the fresh reviewer did not raise.
 3. **One report**: findings from both in one table with a `Source` column (`fresh`, `author`, or
@@ -175,7 +176,7 @@ boundary, principal, outcome and source path. The report keeps its Security row.
 ## Inputs
 
 - Reviewer: fresh subagent (`general-purpose`) | Not independent: <reason>
-- Review command, story file, diff range or changed files, ADRs, any other prompt text (verbatim)
+- Review command, story file, diff command, ADRs, any other prompt text (verbatim)
 
 ## Executive Summary
 

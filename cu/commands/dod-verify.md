@@ -31,13 +31,14 @@ delegates DoD verification to this command; S9's closure checklist uses its verd
 `${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/resources/fresh-context-review.md`): on every call (S7 or
 standalone) the verification runs as a fresh-context review. A separate subagent, never a fork or
 other context-inheriting mode, verifies first with a prompt of paths only (this command, the story
-file, the diff against the merge base, the ADRs the story names, the output of
-`pipeline_validator.py status <story id>`, never the YAML file, the resource above); the author then
-adds what it knows. Never pass the build conversation, the plan rationale, the author's self-review
-or earlier findings. When no fresh reviewer is possible (no subagent tool, it cannot start, the
-host's isolation is not measured, or the reviewer was given anything the exclusions list), the
-author verifies alone and the report says `Not independent: <reason>`; a verification that is not
-independent is never presented as independent.
+file, the diff by the template's command in that resource (it leaves out the author's records), the
+ADRs the story names, the output of `pipeline_validator.py status <story id>`, never the YAML file,
+the resource above); the author then adds what it knows. Never pass the build conversation, the plan
+rationale, the author's self-review or earlier findings. When no fresh reviewer is possible (no
+subagent tool, it cannot start, the host's isolation is not measured, or the reviewer was given
+anything the exclusions list), the author verifies alone and the report says
+`Not independent: <reason>`; a verification that is not independent is never presented as
+independent.
 
 If your prompt names you as the fresh reviewer, do not start another reviewer and skip the author
 step: review, and report as the fresh reviewer.
@@ -201,7 +202,7 @@ Generate a Markdown report with the following structure:
 ### Inputs
 
 - Reviewer: fresh subagent | Not independent: <reason>
-- Command, story file, diff range, ADRs, pipeline status output, any other prompt text
+- Command, story file, diff command, ADRs, pipeline status output, any other prompt text
 
 **Change Surface**: code=<bool>, docs=<bool>, tests=<bool>, architecture=<bool> **Pipeline Stage**:
 <current_stage> **DoD Level**: Story-Level (Level 1) **Result**: <X> PASS / <Y> FAIL / <Z> SKIP /

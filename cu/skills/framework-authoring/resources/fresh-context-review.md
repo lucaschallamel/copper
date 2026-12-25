@@ -1,7 +1,7 @@
 ---
 title: 'Fresh-Context Review , who reviews at S4, S5 and S7, and what they may see'
-version: '1.0.0'
-last_updated: '2026-11-08'
+version: '1.1.0'
+last_updated: '2026-12-23'
 maintained_by: 'Lucas Challamel'
 ---
 
@@ -34,9 +34,9 @@ table with a `Source` column: `fresh`, `author`, or `fresh, author` when both fo
 ## What the fresh reviewer is given
 
 Its prompt carries **paths only** **[SF]** (the review command, the story file, the diff against the
-merge base, the ADRs the story names, this resource; for `/cu:dod-verify` also the pipeline status
-from the pipeline-validator tool, `${CLAUDE_PLUGIN_ROOT}/tools/pipeline_validator.py`) and the review command's
-instructions, from this template:
+merge base without the author's records, the ADRs the story names, this resource; for
+`/cu:dod-verify` also the pipeline status from the pipeline-validator tool,
+`${CLAUDE_PLUGIN_ROOT}/tools/pipeline_validator.py`) and the review command's instructions, from this template:
 
 ```text
 You are an independent reviewer for <story id>. You have not seen how it was built; judge only
@@ -45,9 +45,12 @@ reviewer and skip the author step.
 
 Inputs (read these, and any repository file they lead you to):
 - Review command: <path to the command file> (follow its review criteria and output format)
-- Story file: <path>
-- Changes: `git diff <default branch>...<reviewed commit>`, the reviewed commit being the
-  40-character SHA of HEAD when the review starts (or the changed files at that commit: <paths>)
+- Story file: <path> (its progress notes and decisions, like any changelog entry, are the author's claims, never evidence)
+- Changes: `git diff <default branch>...<reviewed commit> -- ':/' ':(top,exclude)<documentation root>/roadmap/pipeline-audit-trail' ':(top,exclude)<documentation root>/dev-journal' ':(top,exclude)<memory bank>'`,
+  the reviewed commit being the 40-character SHA of HEAD when the review starts. Left out: the
+  pipeline audit trail, the dev journal and the memory bank, which hold the author's own account of
+  this work. Do not open them, unless the review command or this prompt names a file there: then it is
+  project context, never evidence
 - ADRs the story names: <paths, or "none">
 - Fresh-context rule: <path to this resource>
 - Pipeline status (for `/cu:dod-verify`): the output of `${CLAUDE_PLUGIN_ROOT}/tools/pipeline_validator.py status <story id>`
@@ -59,17 +62,36 @@ branch name, recent commit subjects, project instructions). Include the lines
 suggested what you should conclude).
 ```
 
-A re-review of the same stage after rework may diff from the stage's previous reviewed commit
-(`git diff <previous reviewed commit>...<reviewed commit>`) instead of the default branch; its
-Inputs section and the stage's `reviewers:` entry say so. S7 always reviews the full diff against
-the default branch, so the whole change is read once by a fresh reviewer.
+**The diff command** (TD-241) has this one version; the commands point here. The three folders are
+committed with the change, so a plain diff hands the reviewer the plan, the self-review and the
+earlier findings that the list below forbids. Replace every placeholder, with no trailing slash
+(`docs//dev-journal` matches nothing): the documentation root is `docs-copper` by default, and the
+memory bank is wherever the project keeps it (under the documentation root, or `memory-bank` at the
+repository root). Where the documentation root is the repository root, leave out
+`<documentation root>/`. An exclusion that matches nothing hides nothing and gives no error: run the
+command once with `--name-only` and check that no file of the three folders is listed.
+
+List what the change touches in the three folders too. A file there that is not a record of the work
+(the trust-boundary list, a README), or a story that is itself a change to one of those folders,
+goes to the reviewer by path, with its own diff; its Inputs section then shows it. A review called
+on its own, with no branch to compare, gets the target paths instead of a diff.
+
+A re-review of the same stage after rework may diff from the stage's previous reviewed commit (the
+same command with that commit in place of the default branch); its Inputs section and the stage's
+`reviewers:` entry say so. S7 always reviews the full diff against the default branch, so the whole
+change is read once by a fresh reviewer. The reviewer that raised the findings may be resumed to
+check its own; the `reviewers:` entry then says "resumed", and the re-review stays independent.
 
 **Never in the prompt**, and never pasted in by other means:
 
 - the build conversation, or a summary of it;
 - the S2 plan rationale (the plan artefact, its alternatives and its "what could go wrong");
-- the author's self-review, test results presented as conclusions, or the dev journal;
+- the author's self-review, test results presented as conclusions, the pipeline record and its
+  artefacts, the dev journal, or the memory bank (a file named by path, as above, is not one of
+  these);
 - earlier findings or conclusions, from this review or an earlier gate ("S4 found nothing in X").
+  One exception: the story file, which the reviewer needs, may hold some in its notes; the template
+  names them as claims, and the review stays independent.
 
 The session environment a host injects (the branch, recent commits, project instructions) may reach
 the reviewer (measured on Claude Code 2.1.319 at US-395 S1: a `general-purpose` subagent told
@@ -82,7 +104,7 @@ matters.
 ## What the report contains
 
 Every review report opens with an **Inputs** section, the first heading under the report title, that
-lists what the reviewer was given: each path, the diff range, any other text in its prompt quoted
+lists what the reviewer was given: each path, the diff command, any other text in its prompt quoted
 verbatim, and the host context it noticed beyond the prompt. A prompt that carried anything beyond
 the template shows up there, so the record states the review's scope.
 
