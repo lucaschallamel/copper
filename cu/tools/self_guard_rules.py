@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from push_guard import (  # noqa: E402  (TD-237 S5: one shell reading)
     EXPANSION,
     shell_words,
+    spells_git,
 )
 from self_guard_shell import CU_KEY  # noqa: E402  (a sibling in tools/)
 
@@ -218,7 +219,7 @@ def claude_settings(path: Path) -> bool:
 def git_config_writes(words: list[str], runner: bool) -> None:
     """`git config` (or `git -c`) that moves, removes or edits the hooks' config."""
     lowered = [w.lower() for w in words]
-    at = [i for i, w in enumerate(lowered) if Path(w).name == "git"]
+    at = [i for i, w in enumerate(lowered) if spells_git(w)]
     if not at:  # git anywhere, behind any prefix (S7 delta #2, #3: `doas`, `sudo -u`)
         return  # run-6 #4: a reader naming core.hooksPath is not a write
     lowered = lowered[at[0] :]
@@ -247,11 +248,8 @@ def git_config_writes(words: list[str], runner: bool) -> None:
         raise Refused(
             "it deletes ignored files, the husky runner that runs the cu guard"
         )
-    if (
-        keyed
-        and any(HOOK_KEY.search(w) for w in words)
-        and not CONFIG_READS & set(words)
-    ):
+    reads = "config" in lowered and CONFIG_READS & set(words)  # `--namespace -l -c ..`
+    if keyed and any(HOOK_KEY.search(w) for w in words) and not reads:
         raise Refused("it changes git config that moves or hides the cu pre-push guard")
 
 

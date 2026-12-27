@@ -19,6 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import guard_install  # noqa: E402  (siblings in tools/, shipped beside this file)
+from push_guard import HEREDOC, SHELL_RUNNERS, redefines, shell_words  # noqa: E402
 from self_guard_rules import (  # noqa: E402
     FILE_TOOLS,
     RULE,
@@ -37,14 +38,20 @@ from self_guard_rules import (  # noqa: E402
 )
 from self_guard_shell import (  # noqa: E402
     ASSIGNMENT,
+    BRACES,
     GLOB,
+    KEYWORDS,
+    READERS,
+    SUBSTITUTION,
     assigned,
     call_facts,
     copies_over,
     inline_program,
+    launched,
     lex,
     names_path,
     plugin_off,
+    reached,
     reads_only,
     run_positions,
     same,
@@ -53,6 +60,13 @@ from self_guard_shell import (  # noqa: E402
 from self_guard_state import Guard, home_of  # noqa: E402
 from self_guard_text import past_comments, readable  # noqa: E402
 
+SHELLS = SHELL_RUNNERS | {"csh", "tcsh", "fish"}  # they run what is piped to them
+RUNNERS = SHELLS | {"trap", "watch"}  # a shell runs a text they are given
+ENV_SPLITS = ("-S", "--split-string")  # `env -S 'rm x'` runs the text
+PS_COMMENT = re.compile(
+    r"('[^']*'|\"[^\"]*\")|<#.*?#>|(?<!\S)#[^\n]*", re.DOTALL
+)  # a quoted text is kept whole: its `#` is no comment
+FED = "cu_fed_body_"  # stands for a heredoc body
 EXPANDS = re.compile(r"`|\$(?![A-Za-z_]\w*|\{[A-Za-z_]\w*\})")
 
 
@@ -147,23 +161,80 @@ def _unknown(words: list[str], why: str) -> None:
         raise Refused(f"it writes {why}")
 
 
-def _judge_shell(command: str, guard: Guard, depth: int = 0) -> None:
-    found, markets = lex(command), guard.markets()
+def _judge_text(
+    words: list[str], here: str | None, guard: Guard, depth: int, shell: bool
+) -> None:
+    """The quoted commands in a segment (`bash -c '...'`, S4 #4). What a shell runs is
+    read as that shell reads it, and judged in the folder it runs in too (BUG-424)."""
+    names = {Path(w).name for w in words}  # `shell`: one may read what echo prints
+    runs = not reads_only(words) and bool(
+        names & RUNNERS
+        or (shell and names & {"echo", "printf"})
+        or ("env" in names and any(w.startswith(ENV_SPLITS) for w in words))
+    )
+    direct = runs and Path((launched(words) or [""])[0]).name in RUNNERS
+    moved = here != guard.cwd and TARGET.search(here or "")  # `cd .git/hooks`
+    if moved:  # `ls "$(rm -f pre-push)"`: it runs there (S4 re #1)
+        for inner in {m[0] or m[1] for w in words for m in SUBSTITUTION.findall(w)}:
+            _judge_shell(inner, guard, here, depth + 1)
+    for word in words:
+        text = shell_words(word) if runs and re.search(r"\$'|\{", word) else word
+        if not re.search(r"\s" + (r"|[<>;&|]\S" if runs else ""), text):
+            continue  # one word; `bash -c '>pre-push'` is a command (S4 #1)
+        for base in {guard.cwd, here} if runs else {guard.cwd}:
+            inside = base == here and moved
+            globbed = direct and GLOB.search(text)  # `bash -c 'cd .gi?; rm h*/p*'`
+            if inside or globbed or TARGET.search(text):
+                _judge_shell(text, guard, base, depth + 1)
+
+
+def _judge_shell(command: str, guard: Guard, base: str | None, depth: int = 0) -> None:
+    """`base`: the folder the command starts in, None when it cannot be known."""
+    found = lex(command)
     segments = [words for words, _ in found]
+    given = TARGET.search(command) and redefines(command, READERS | {"sed", "git"})
+    if given and any(_calls(words, end, given) for words, end in found):
+        raise Refused("it redefines a command that only reads")  # BUG-424 F24
     grouped = [lasts for _, lasts in found]  # a cd that may not last (run-7 #16)
+    strict = list(walk(segments, base, grouped))
+    _judge_segments(segments, strict, command, guard, depth)
+    if base is not None:  # the same call, each `cd` followed as a shell does (D7)
+        followed = reached(segments, base, grouped)
+        if followed != strict:
+            _judge_segments(segments, followed, command, guard, depth)
+
+
+def _calls(words: list[str], end, names: set[str]) -> bool:
+    """Runs one of `names`, or gives it to `eval`. `diff() {` defines it, `diff(a)` is
+    another language: code written to a file is no redefinition (S4 #3)."""
+    rest = launched(words)
+    while rest and rest[0] in KEYWORDS:
+        rest = launched(rest[1:])
+    if not rest or (end.token.startswith("(") and len(rest) == 1):
+        return False
+    if rest[0] in RUNNERS:
+        return any(names & set(w.split()) for w in rest[1:])
+    return Path(rest[0]).name in names
+
+
+def _judge_segments(
+    segments: list, placed: list, command: str, guard: Guard, depth: int
+) -> None:
+    markets = guard.markets()
+    # `| sudo sh` too
+    shell = any(Path((launched(w) or [""])[0]).name in SHELLS for w in segments)
     targeted = bool(TARGET.search(assigned(segments)))  # `h=.git/hooks` (lead 2)
-    for words, here in walk(segments, guard.cwd, grouped):
-        if depth < 3:  # `bash -c '...'`: the quoted command is judged too (S4 #4)
-            for word in words:
-                if " " in word and TARGET.search(word):
-                    _judge_shell(word, guard, depth + 1)
+    for words, here in placed:
+        if depth < 3:
+            _judge_text(words, here, guard, depth, shell)
         if plugin_off(words, markets):
             raise Refused("it disables, uninstalls or re-points the cu plugin")
         if here is None:
             _unknown(words, "after a cd the guard cannot follow")
             continue
         program = inline_program(words)
-        if ".claude" in program and "settings" in program:
+        inside = ".claude" in program or _holds_settings(Path(here), guard)
+        if "settings" in program and inside:
             raise Refused("an inline program names a Claude settings file")
         if reads_only(words):
             continue
@@ -178,9 +249,9 @@ def _judge_shell(command: str, guard: Guard, depth: int = 0) -> None:
                 )
             _unknown(words, "to a path the shell builds later")
         _judge_settings_words(words, command, here, guard)
-    for owner in {guard, *_owners(segments, guard, grouped)}:
+    for owner in {guard, *_owners(placed, guard)}:
         if owner.kind:
-            _judge_hook(command, segments, owner, grouped)
+            _judge_hook(command, placed, owner)
 
 
 def _plain(command: str, words: list[str]) -> bool:
@@ -207,11 +278,17 @@ def _judge_settings_words(
         raise Refused("it copies or moves a .claude folder over the settings")
 
 
-def _owners(segments: list[list[str]], guard: Guard, grouped: list) -> set[Guard]:
+@lru_cache(maxsize=64)
+def _guard_of(home: str) -> Guard:
+    """One per repository and call: each starts several git processes (S4 #5)."""
+    return Guard(home)
+
+
+def _owners(placed: list, guard: Guard) -> set[Guard]:
     """The repositories a command reaches besides its own (run-6 #5): a path it
     names (absolute or relative), the folder a `cd` moves to, a `git -C` folder."""
     places = set()
-    for words, here in walk(segments, guard.cwd, grouped):
+    for words, here in placed:
         base = here or guard.cwd
         places.add(Path(base))
         after_c = [words[i + 1] for i, w in enumerate(words[:-1]) if w == "-C"]
@@ -219,16 +296,14 @@ def _owners(segments: list[list[str]], guard: Guard, grouped: list) -> set[Guard
         named = [w for w in words if "/" in w and TARGET.search(w)]
         places |= {Path(base, os.path.expanduser(w)) for w in named}
     homes = {home_of(str(p)) for p in places} - {Path(guard.cwd)}
-    return {Guard(str(h)) for h in homes}
+    return {_guard_of(str(h)) for h in homes}
 
 
-def _judge_hook(
-    command: str, segments: list[list[str]], guard: Guard, grouped: list | None = None
-) -> None:
+def _judge_hook(command: str, placed: list, guard: Guard) -> None:
     if UNINSTALL.search(command):
         raise Refused("it uninstalls the cu pre-push guard")
     names = {p.name for p in guard.folders if p.name.startswith(".")}  # .git, .husky
-    for words, here in walk(segments, guard.cwd, grouped):
+    for words, here in placed:
         editor = any(w.startswith(("GIT_EDITOR=", "EDITOR=")) for w in words)
         if editor and "config" in words:
             raise Refused("it edits git config in an editor the guard cannot see")
@@ -269,15 +344,78 @@ def _judge_call(tool: str, given: dict, guard: Guard) -> None:
             raise Refused("the guard cannot tell which command this call runs")
         return
     _judge_named(command, guard)
-    if tool != "PowerShell":
-        _judge_past_comments(given["command"], guard)
+    if tool == "PowerShell":  # a comment hides no later line (BUG-424 F31)
+        bare = PS_COMMENT.sub(lambda m: m[1] or "", command).replace("#", "_")
+        if bare == command:
+            return
+        if readable(bare):
+            _judge_named(bare, guard)
+        elif TARGET.search(command):
+            raise Refused("it names a guarded file and leaves a quote open")
+        return
+    _judge_past_comments(given["command"], guard)
+    if "$'" in given["command"]:  # a comment in `$'..\\n..'` text (BUG-424 F27)
+        _judge_past_comments(command, guard)
+
+
+def _judge_fed_programs(command: str, guard: Guard) -> None:
+    """`cd .claude && python3 - <<E`: the body is read as a `-c` text is, and only in a
+    folder that holds guarded files: elsewhere a script may name them (BUG-424 S5).
+    A marker stands for the body, which is no shell text."""
+    bodies: list[str] = []
+
+    def marked(m: re.Match) -> str:  # beside its command, and past a pipe
+        bodies.append(m[4].lower())
+        opening = m[0][: m.start(4) - m.start(0)].rstrip("\n")
+        mark = f" {FED}{len(bodies) - 1}_ "
+        return m[1] + mark + opening[len(m[1]) :] + mark
+
+    bare = HEREDOC.sub(marked, command)
+    if not any(name in b for b in bodies for name in (*SETTINGS_NAMES, "pre-push")):
+        return
+    found = lex(bare)
+    segments, ends = [words for words, _ in found], [end for _, end in found]
+    for words, here in reached(segments, guard.cwd, ends):
+        fed = re.findall(FED + r"(\d+)_", inline_program(words))
+        program, at = " ".join(bodies[int(n)] for n in fed), Path(here)
+        settings = any(name in program for name in SETTINGS_NAMES)
+        if settings and _holds_settings(at, guard):
+            raise Refused("an inline program names a Claude settings file")
+        if "pre-push" not in program:
+            continue
+        owners = {guard, *_owners([(words, here)], guard)}
+        if any(same(at, o.folders) for o in owners):
+            raise Refused("an inline program names the cu pre-push guard")
+
+
+def _holds_settings(folder: Path, guard: Guard) -> bool:
+    return folder.name == ".claude" or same(folder, guard.homes)
+
+
+def _braces_out(command: str) -> str:
+    """Braces expanded. Those of a heredoc body are left out when they cannot be read:
+    a shell expands them only in a body it is fed. ValueError: they cannot be read."""
+    try:
+        return shell_words(command)
+    except ValueError:
+        bare = HEREDOC.sub(lambda m: m[0][: m.start(4) - m.start(0)], command)
+        if bare == command or RUNNERS & set(re.split(r"[\s/|;&()]+", bare)):
+            raise
+        return shell_words(bare)
 
 
 def _judge_named(command: str, guard: Guard) -> None:
     # the shim's prefilter holds the same words and globs (run-6 #7)
-    if TARGET.search(command) or GLOB.search(command) or "{" in command:
+    spelt = TARGET.search(command) or GLOB.search(command)
+    if spelt or re.search(r"\{|\$'", command):
         try:
-            _judge_shell(command, guard)
+            _judge_shell(command, guard, guard.cwd)
+            if BRACES.search(command):  # `{rm,-f,pre-push}` runs `rm -f pre-push`
+                spread = _braces_out(command)
+                if spread != command:
+                    _judge_shell(spread, guard, guard.cwd)
+            if "<<" in command:
+                _judge_fed_programs(command, guard)
         except Refused:
             raise
         except Exception as error:  # `judge` reads the raw call: encoded names pass
@@ -301,6 +439,7 @@ def judge(raw: str) -> str | None:
     """The refusal message for one hook input, or None to let the call run. Every
     refusal names the call, so the user can run it themselves (AC3, S7)."""
     given: dict = {}
+    _guard_of.cache_clear()
     try:
         data = json.loads(raw)
         tool = data.get("tool_name") if isinstance(data, dict) else None

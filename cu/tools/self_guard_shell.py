@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import glob
 import os
 import re
 import shlex
 from fnmatch import fnmatch
 from functools import lru_cache
+from itertools import islice
 from pathlib import Path
+from typing import NamedTuple
 
 PLUGIN_WORDS = {"plugin", "plugins"}
 PLUGIN_OFF = {"disable", "uninstall", "remove", "rm"}
@@ -16,6 +19,7 @@ EVERY = re.compile(r"--all|-[A-Za-z]*a[A-Za-z]*")  # `disable -a`: every plugin
 UNKNOWN = re.compile(r"[$`{}*?\[]")  # the shell fills these in after the guard looks
 NOT_RUN = re.compile(UNKNOWN.pattern + "|guard_inst", re.I)  # `{cp,a,b}`, installer
 GLOB = re.compile(r"[*?\[]")
+VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
 BRACES = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")  # `{a,b}`, `{1..3}`; never `{}`
 SCOPE = {"-s", "--scope"}  # `plugin disable -s user <name>`: a value, not the name
 GIT_RUNS = ("-O", "--open-files-in-pager")  # `git grep -O<cmd>` runs <cmd> (S4 re #2)
@@ -27,6 +31,10 @@ LAUNCHERS |= {"uvx", "npx", "pipx", "poetry", "uv", "run", "xargs"}  # `uv run p
 ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*=")
 READERS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "jq", "wc"}
 READERS |= {"diff", "ls", "stat", "cd", "pushd"}
+LESS_LOG = re.compile(r"--log|-[A-Za-z]*o", re.I)  # `-o f`, `--log-file=f` (BUG-424)
+TRACES = re.compile(r"GIT_TRACE\w*=")  # git writes to the file it names (BUG-424 S5)
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}"}
+KEYWORDS |= {"done", "fi", "esac"}
 MOVES = {"cd", "pushd"}  # `walk` follows them: later words resolve from there
 # an inline program may assemble a path from parts (S5 #3): judged on its whole text
 INTERPRETERS = {"python", "python3", "node", "perl", "ruby", "php", "deno", "bun"}
@@ -42,7 +50,21 @@ SED_WRITES = re.compile(r"[wWe]")  # sed `w file`, `e cmd`: judged, never a read
 SUBSTITUTION = re.compile(r"\$\(((?:[^()]|\([^()]*\))*)\)|`([^`]*)`")
 
 
-def lex(command: str) -> list[tuple[list[str], bool]]:
+class End(NamedTuple):
+    """How a command ends. True when a `cd` in it may not last (for `walk`); the rest
+    says where it runs, for `reached`: how deep in parentheses, and the least deep
+    since the command before."""
+
+    may_not_last: bool
+    token: str
+    depth: int
+    least: int
+
+    def __bool__(self) -> bool:
+        return self.may_not_last
+
+
+def lex(command: str) -> list[tuple[list[str], End]]:
     """Words per command, split at ; & | ( ) and newlines (coarse, by design), each
     with whether a `cd` in it may not last: inside parentheses, or before `|`, `&`
     or `||` (S7 delta #5: a `cd x && ...` lasts, a pipe later in the line does not
@@ -52,20 +74,25 @@ def lex(command: str) -> list[tuple[list[str], bool]]:
         command.replace("\n", " ; "), posix=True, punctuation_chars=True
     )
     lexer.whitespace_split = True
-    found, words, depth, start = [], [], 0, 0
+    found, words, depth, start, least = [], [], 0, 0, 0
     for token in lexer:
         if not re.fullmatch(r"[;&|()]+", token):
             words.append(token)
             continue
-        found.append((words, token in ("|", "&", "||", "|&") or start > 0))
-        depth += token.count("(") - token.count(")")
+        loose = token in ("|", "&", "||", "|&") or start > 0
+        found.append((words, End(loose, token, start, least)))
+        least = start if words else least
+        for c in token:
+            depth += (c == "(") - (c == ")")
+            least = min(least, max(depth, 0))
         words, start = [], max(depth, 0)
-    found.append((words, start > 0))
+    found.append((words, End(start > 0, "", start, least)))
     out = []
-    for seg, transient in found:
+    for seg, end in found:
         kept, inner = _drop_message(seg)
-        out += [(kept, transient)] if kept else []
-        out += [(w, False) for text in inner for w, _ in lex(text) if w]
+        out += [(kept, end)] if kept else []
+        apart = End(False, ";", end.depth + 1, end.depth)
+        out += [(w, apart) for text in inner for w, _ in lex(text) if w]
     return out
 
 
@@ -106,6 +133,8 @@ def reads_only(words: list[str]) -> bool:
         return False
     if any(w.startswith(("--output", "--pre")) for w in words):  # S4 #1: they write
         return False
+    if any(TRACES.match(w) for w in words):
+        return False
     rest = _command(words)
     head = Path(rest[0]).name if rest else ""
     if head == "sed":
@@ -115,6 +144,8 @@ def reads_only(words: list[str]) -> bool:
             return False
         verbs = [w for w in rest[1:] if not w.startswith("-")]
         return bool(verbs) and verbs[0] in GIT_READS
+    if head in ("less", "more") and any(LESS_LOG.match(w) for w in rest[1:]):
+        return False
     return head in READERS
 
 
@@ -282,14 +313,77 @@ def walk(segments: list[list[str]], cwd: str, transient: list[bool] | None = Non
         rest = _command(words)
         head = rest[0] if rest else ""
         if head in MOVES:
-            args = [w for w in rest[1:] if not w.startswith("-")]
-            target = args[0] if args else "~"
+            target = _target(rest)
             known = here is not None and not UNKNOWN.search(target) and target != "-"
             moved = Path(here or ".", os.path.expanduser(target)).resolve()
             lasts = not (transient and i < len(transient) and transient[i])
             here = str(moved) if known and moved.is_dir() and lasts else None
         elif head == "popd":
             here = None
+        elif head == "eval" and re.search(r"\b(cd|pushd|popd)\b", " ".join(rest)):
+            here = None  # `eval "cd x"` moves this shell
+
+
+def _target(rest: list[str]) -> str:
+    """The folder word of a `cd`: `-` is the folder before, not an option."""
+    args = [w for w in rest[1:] if w == "-" or not w.startswith("-")]
+    return args[0] if args else "~"
+
+
+def _filled(text: str, here: str, given: dict[str, str]) -> str:
+    """Variables filled in: the call's own, `$PWD`, `$HOME` and where the settings live,
+    nothing else from outside the call."""
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"
+    known = {"HOME": "~", "CLAUDE_CONFIG_DIR": config, **given, "PWD": here}
+    return VARIABLE.sub(lambda m: known.get(m[1] or m[2], m[0]), text)
+
+
+def _spelt_out(target: str, here: str, given: dict[str, str]) -> str:
+    """Variables filled in and the first of each `{a,b}`: macOS's bash 3.2 follows the
+    first folder a `cd` is given."""
+    target = _filled(target, here, given)
+    for _ in range(4):
+        target = re.sub(r"\{([^{},]*),[^{}]*\}", r"\1", target)
+    return os.path.expanduser(target)
+
+
+def _goes_to(typed: str, here: str, given: dict[str, str]) -> str | None:
+    """The one folder a `cd` with this target leads to now, else None."""
+    target = _spelt_out(typed, here, given)
+    if not GLOB.search(target):
+        moved = Path(here, target)
+        return str(moved.resolve()) if moved.is_dir() else None
+    if len(GLOB.findall(target)) > 8 or typed.count("/") > 8:
+        return None  # shortcut: a deep pattern would search the disk; not followed
+    pattern = os.path.join(glob.escape(here), target.rstrip("/"), "")
+    folders = list(islice(glob.iglob(pattern), 2))
+    return str(Path(folders[0]).resolve()) if len(folders) == 1 else None
+
+
+def reached(segments: list[list[str]], cwd: str, ends: list[End]) -> list:
+    """Each command with the folder it runs in when every `cd` works, read as a shell
+    does: a `cd` in parentheses lasts until they close, one before `|` or `&` moves
+    nothing after it, one before `||` lasts. `walk` gives None there. Judged as well as
+    `walk`, never instead (BUG-424 D7)."""
+    out, stack, given, before = [], [cwd], {}, cwd
+    for words, end in zip(segments, ends):
+        del stack[end.least + 1 :]
+        stack += [stack[-1]] * (end.depth + 1 - len(stack))
+        here = stack[-1]
+        out.append((words, here))
+        for name, _, value in (w.partition("=") for w in words if ASSIGNMENT.match(w)):
+            given[name] = _filled(value, here, given)
+        rest = words
+        while rest and (rest[0] in KEYWORDS or rest[0] in ("builtin", "command")):
+            rest = rest[1:]
+        rest = _command(rest)
+        if rest[:1] == ["popd"]:
+            stack[-1] = cwd
+        elif rest and rest[0] in MOVES and end.token not in ("|", "|&", "&"):
+            typed = _target(rest)
+            to = before if typed == "-" else _goes_to(typed, here, given)
+            stack[-1], before = to or here, here
+    return out
 
 
 @lru_cache(maxsize=4)

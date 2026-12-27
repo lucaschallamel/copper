@@ -40,6 +40,8 @@ SAID_STEPS = (
 SHELL_COMMAND_END = re.compile(r"[;&|\n]")
 SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "busybox", "eval"}
 SHELL_RUNNERS |= {"ssh"}  # the remote shell runs its text
+# whose quoted text counts for `_spells_skip` (BUG-424 S7)
+TEXT_RUNNERS = SHELL_RUNNERS | {"trap", "watch", "su", "csh", "tcsh", "fish"}
 SKIP_MARK = "'git commit --no-verify'"  # left where hidden text names a hook skip
 # BUG-419 AC8 values: `--no-v` on, or a short cluster holding `n` (`-n`, `-an`)
 SKIP_VALUE = re.compile(r"--no-v(?:e(?:r(?:i(?:f(?:y)?)?)?)?)?|-[A-Za-z]*n[A-Za-z]*")
@@ -75,6 +77,7 @@ GIT_PLACE = ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR")  # anywhere: like git
 READERS = {"echo", "printf", "grep", "egrep", "fgrep", "ag", "ack", "cat"}
 READERS |= {"head", "tail", "wc", "sort", "uniq", "cut", "tr", "less", "more", "jq"}
 READERS |= {"tee"}  # TD-237 S4 #9: files its input, as `cat >`
+EXEMPT = READERS | {"gh", "cd", "pushd"}  # what `judge_command` does not read as git
 GH_READS = {
     "pr",
     "issue",
@@ -83,6 +86,8 @@ GH_READS = {
     "browse",
 }  # not `gh alias`: runs sh (BUG-419)
 EXPANDERS = {"eval", "xargs", "source", "."}  # re-read or extend the git words
+EXPANDERS |= {"parallel"}  # GNU parallel: `parallel git push ::: main` (BUG-424 F5)
+RIPGREP = re.compile(r"rg(\.exe)?")
 ELSEWHERE = re.compile(r"\b(cd|pushd)\b|\s(-C|-D|--git-dir|--work-tree|--chdir)\b")
 ARITHMETIC = re.compile(r"\(\([^()]*\)\)")
 FUNSUB = re.compile(r"\$\{[\s|]")
@@ -165,6 +170,16 @@ GIT_RENAMED = re.compile(
     r"|\(\)\s*\{[^}]*\bgit\b|\bfunction\b[^{]*\{[^}]*\bgit\b",
     re.IGNORECASE,
 )
+# BUG-424 F24: a definition gives a reader's name to another program. A quoted text is
+# cut to its first word, so a pattern such as 'cat() {' defines nothing.
+QUOTED = re.compile(r"\\.|'([^']*)'|\"((?:[^\"\\]|\\.)*)\"", re.DOTALL)
+# a comment stays; a quoted text or an escape that starts with `#` is a plain word
+HASHED = re.compile(
+    r"(?<![^\s;&|()])#[^\n]*|\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.DOTALL
+)
+PUNCTUATION = re.compile(r"([;&|(){}\n])")
+ALIASED = re.compile(r"\balias\s([^;&|\n]*)")
+TABLE = re.compile(r"\b(?:functions|aliases|BASH_ALIASES)\[([^]\s]{0,64})\]")
 UNRESOLVED = "its destination cannot be determined"
 NUL_HELD = "it holds a NUL, where a shell may end the command (S7)"
 MARK = "'git push'"  # left where hidden text named git push, so it still counts
@@ -194,17 +209,25 @@ def _heredocs(command: str, count: bool) -> str:
         seg = [w for w in seg if not ASSIGNMENT.match(w)]
         cmd = seg[0].rsplit("/", 1)[-1] if seg else ""
         fed = f"git {body}" if cmd in EXPANDERS else body  # `xargs git <<EOF` (S7)
-        if name not in READERS and MAY_PUSH.search(fed):
+        # `sudo bash <<E`, `bash 2>&1 <<E`
+        line = re.split(r"[;|(\n]|&&|(?<![<>])&(?!>)", head)[-1].split()
+        runs = any(name_of([w]) in SHELL_RUNNERS for w in line)
+        if (runs and _may_push(fed)) or (name not in READERS and MAY_PUSH.search(fed)):
             raise Refused(f"{UNRESOLVED} (a heredoc naming git push feeds `{name}`)")
         piped = XARGS_PIPE.search(command)
         if name in READERS and piped and MAY_PUSH.search(f"git {body}"):
             raise Refused(f"{UNRESOLVED} (a heredoc piped to xargs names git push)")
-        if not TEXT_SINK.search(head) and _runs_skip(fed):  # TD-237 AC3
+        quoted = not _runs_text(line)
+        if not TEXT_SINK.search(head) and _runs_skip(fed, quoted):  # TD-237 AC3
             if cmd not in READERS:
                 raise Refused(SKIPS_HOOKS)
         opening = m.group(0)[: m.start(4) - m.start(0)].rstrip("\n")
-        opening += " " + MARK if MAY_PUSH.search(body) else ""
+        # a glob git counts where a pipe may run what a reader prints (BUG-424 S5)
+        globbed = name in READERS and _names_glob_git(body)
+        marked = MAY_PUSH.search(body) or (globbed and _may_push(body))
+        opening += " " + MARK if marked else ""
         skip = _says_skip(f"git {body}" if name in READERS else body)  # `| xargs git`
+        skip = skip or (globbed and _runs_skip(body))
         return opening + (" " + SKIP_MARK if skip else "")
 
     text, read = HEREDOC.subn(drop, command)
@@ -233,7 +256,10 @@ EXPANSION = re.compile(r"\$(?:\([^()]*\)|\{[^}]*\}|[@*#?$!0-9-]|\w+)")
 def _ansi(match: re.Match) -> str:
     hexa, short, long_, octal, control, char = match.groups()
     if hexa or short or long_:
-        return chr(int(hexa or short or long_, 16))
+        code = int(hexa or short or long_, 16)
+        if code > sys.maxunicode:  # Python 3.9 raises OverflowError (BUG-424 F30)
+            raise ValueError("an escape above the last Unicode character")
+        return chr(code)
     if octal:
         return chr(int(octal, 8) & 0xFF)
     if control:
@@ -433,7 +459,7 @@ def _mentions(raw: list[str]) -> bool:
     at = next((i for i, n in enumerate(names) if _is_git(n) or "$" in n), None)
     if at is not None and PUSH_WORD.search(" ".join(raw[at + 1 :])):
         return True  # a `$SUB push ...` may be git: the shell decides
-    return any(" " in t and MAY_PUSH.search(t) for t in raw)
+    return any(" " in t and _may_push(t) for t in raw)
 
 
 def _herestring(words: list[str], text: str) -> list[str]:
@@ -446,15 +472,25 @@ def _herestring(words: list[str], text: str) -> list[str]:
     if words and head in READERS:  # marked: `| xargs git` runs it
         return [text, SKIP_MARK] if _says_skip(f"git {text}") else [text]
     fed = f"git {text}" if head in EXPANDERS else text  # `xargs git <<<`
-    if MAY_PUSH.search(fed):
+    if _may_push(fed):
         raise Refused(f"{UNRESOLVED} (a here-string naming git push)")
-    if _runs_skip(fed) or _says_skip(fed, shell=True):
+    if _runs_skip(fed, not _runs_text(words)) or _says_skip(fed, shell=True):
         raise Refused(SKIPS_HOOKS)
     return []
 
 
+def _runs_text(words: list[str]) -> bool:
+    """A shell, or a program that hands its text to one, is among the words."""
+    return any(name_of([w]) in TEXT_RUNNERS for w in words)
+
+
 def name_of(words: list[str]) -> str:
     return words[0].rsplit("/", 1)[-1] if words else ""
+
+
+def spells_git(word: str) -> bool:
+    """git by any name the shell runs it by, `=git` too, never a bare `*`."""
+    return glob_git(word) or (_is_git(word) and not GLOB_CHARS.search(word))
 
 
 def _is_git(word: str) -> bool:
@@ -463,6 +499,67 @@ def _is_git(word: str) -> bool:
     if name == "git":
         return True
     return bool(GLOB_CHARS.search(name)) and fnmatch.fnmatchcase("git", name)  # `g?t`
+
+
+def glob_git(word: str) -> bool:
+    """A glob that spells git (`g?t`, `/usr/bin/g[i]t`), never a bare `*`."""
+    name = word.rsplit("/", 1)[-1]
+    spelt = GLOB_CHARS.search(name) and re.search(r"[A-Za-z]", name)
+    return bool(spelt) and _is_git(name)
+
+
+def _names_glob_git(text: str) -> bool:
+    return any(map(glob_git, re.split(r"[\s;&|()'\"`]+", text)))
+
+
+def _may_push(text: str) -> bool:
+    """Names git, plain or as a glob (BUG-424 F1), then a push."""
+    if MAY_PUSH.search(text):
+        return True
+    return _names_glob_git(text) and re.search(r"\bpush\b|send-pack", text) is not None
+
+
+def _plain_hashes(text: str) -> str:
+    """`-m "#12 fix"` holds no comment: with the quotes gone, the words after it were
+    read as one (BUG-424 S5)."""
+
+    def plain(m: re.Match) -> str:
+        return m[0][0] + "_" + m[0][2:] if m[0][1:2] == "#" and m[0][0] != "#" else m[0]
+
+    return HASHED.sub(plain, text)
+
+
+def _first_word(quoted: re.Match) -> str:
+    if quoted[0][0] == "\\":  # an escaped quote opens nothing
+        return quoted[0]
+    text = quoted[1] or quoted[2] or ""
+    if re.search(
+        r"^[^{(].*[;&|\n]", text, re.DOTALL
+    ):  # `alias grep='grep x f; env'` runs two (S4 #7)
+        return "several"
+    return (text.split() or [""])[0]
+
+
+def redefines(text: str, names: set[str]) -> set[str]:
+    """Those of `names` that `text` gives to a function or an alias, so each is not
+    the program it says any more (BUG-424 F24). `alias ls='ls -G'` keeps it."""
+    plain = QUOTED.sub(_first_word, text)
+    plain = re.sub(r"\\\n|[\\'\"]", "", plain)
+    # one pass over the pieces: a pattern that looks back took a minute on long text
+    pieces = [w for w in PUNCTUATION.split(plain) if w.strip()]
+    given = [m[1] for m in TABLE.finditer(plain)]
+    for i, piece in enumerate(pieces):
+        after = "".join(pieces[i + 1 : i + 4])
+        if after in ("(){", "()("):  # `cat() {..}`; zsh: `a cat() {..}` names both
+            given.append(piece)
+        elif after[:1] == "{" and "function" in piece.split():
+            given.append(piece)
+        elif after[:2] == "()" and re.match(r"\s+[\w/$]", after[2:]):
+            said = [w for w in piece.split() if w != "function"]
+            given += said if len(said) == 1 else []  # zsh: `cat() env x`
+    pairs = [w.partition("=") for m in ALIASED.finditer(plain) for w in m[1].split()]
+    given += [n for n, eq, to in pairs if eq and name_of([to]) != n]
+    return names & {w for words in given for w in words.split()}
 
 
 def _unwrap(words: list[str]) -> tuple[list[str], bool]:
@@ -791,6 +888,16 @@ def _judge_no_verify(words: list[str]) -> None:
             raise Refused(BUILT)  # a push refuses `$` on its own path
 
 
+def _spells_skip(words: list[str]) -> bool:
+    """`commit --no-verify` given to any program: `./mygit`, `xargs {}` (BUG-424 F6)."""
+    searches = RIPGREP.fullmatch(name_of(words)) is not None
+    if searches and not any(w.startswith("--pre") for w in words):
+        return False  # it searches for the words
+    at = next((i for i, w in enumerate(words) if w in SKIPPERS), len(words))
+    options = [w.split("=")[0] for w in words[at + 1 :]]
+    return any(len(o) >= 6 and "--no-verify".startswith(o) for o in options)
+
+
 def _judge_unseen_head(words: list[str]) -> None:
     """A command word the shell fills in may be git: judge its words as git's, and
     refuse a skip near a skipper the word itself may spell (S4 #3)."""
@@ -841,15 +948,18 @@ def _names_skip(text: str) -> bool:
     return False
 
 
-def _runs_skip(text: str) -> bool:
+def _runs_skip(text: str, quoted: bool = False) -> bool:
     """`text`, read as a command, runs a hook skip (TD-237 AC3): the same judge, so
-    `sh -c "g''it commit -n"` and nested runners are read as the shell reads them."""
+    `sh -c "g''it commit -n"` and nested runners are read as the shell reads them.
+    `quoted`: no shell is seen to run it, so only git's own skip counts (S7)."""
     if not SKIP_HINT.search(text):
         return False
     try:
-        judge_command(text, None)
-    except Refused as refused:
-        return str(refused).startswith(SKIPS_HOOKS)
+        judge_command(text, None, quoted=quoted)
+    except Refused as refused:  # another refusal may come first (BUG-424 S5)
+        return str(refused).startswith(SKIPS_HOOKS) or _says_skip(text)
+    except re.error:  # a glob range Python 3.9 cannot read: `judge` refuses (BUG-423)
+        raise
     except Exception:  # D5: text it cannot read that may skip a hook
         return _says_skip(text)
     return False
@@ -870,11 +980,13 @@ def _judge_skip_text(words: list[str], raw: list[str], start, reader: bool) -> N
     for text in texts:
         if len(text) > TEXT_MAX and GIT_WORD.search(text):  # S4 r3: quadratic below
             raise Refused(f"{UNRESOLVED} (text that runs is too long to read)")
+        if shell and _names_glob_git(text):  # `bash -c 'g?t push ...'` (BUG-424 F1)
+            judge_command(text, None)
         if " " in text and "$" in text:  # `eval "git pu$(echo sh)"`: spans are $SUB
             judge_command(text, None)  # S4 r2: built text that runs, judged in full
         # S4 #5: `subprocess.run(['git','commit','-n'])` reads as text
         if (" " in text or "\n" in text or "," in text) and (
-            _runs_skip(text) or _says_skip(text, shell)
+            _runs_skip(text, not _runs_text(words)) or _says_skip(text, shell)
         ):
             raise Refused(SKIPS_HOOKS)
 
@@ -1166,7 +1278,12 @@ def _inherit(outer: str, inherited: dict) -> dict:
     }
 
 
-def judge_command(command: str, cwd: str | None, inherited: dict | None = None) -> None:
+def judge_command(
+    command: str,
+    cwd: str | None,
+    inherited: dict | None = None,
+    quoted: bool = False,
+) -> None:
     """Raise Refused unless every segment naming git and push is understood as safe."""
     if OUTSIDE_CONFIG.search(command) and re.search(r"\bgit\b", command):
         raise Refused(f"{UNRESOLVED} (git config set from the environment or a file)")
@@ -1181,14 +1298,15 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
     if MAY_PUSH.search(command) and FUNSUB.search(command):  # bash 5.3 `${ cmd; }`
         raise Refused(f"{UNRESOLVED} (a `${{ ...; }}` runs in this shell: S7 F3)")
     # heredoc bodies are all in the top-level text; a span holds only their openings
-    outer, inner = _lift(_heredocs(command, count=inherited is None))
+    text = _heredocs(command, count=inherited is None)
+    outer, inner = _lift(text)
     try:  # after the heredoc bodies are lifted (S5 delta #1)
         outer = shell_words(outer)
     except ValueError as error:
         raise Refused(f"{UNRESOLVED} ({error})") from None
     inherited = inherited or {"moved": False, "lost": None, "refs": False}
     for span in inner:  # `echo "$(git push origin main)"` runs that push too
-        judge_command(span, cwd, _inherit(outer, inherited))
+        judge_command(span, cwd, _inherit(outer, inherited), quoted)
     state = _start(cwd, outer, inherited)
     skipper = SKIPPER_WORD.search(outer) is not None  # once, not per segment (run-22)
     for words, raw, piped in _segments(outer):
@@ -1198,7 +1316,7 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
                 f"{UNRESOLVED} (a variable set in the command names git push)"
             )
         if skipper and any(  # `F=-n; git commit $F` (TD-237)
-            SKIP_VALUE.fullmatch(v) or _runs_skip(v) for v in assigned
+            SKIP_VALUE.fullmatch(v) or _runs_skip(v, True) for v in assigned
         ):
             raise Refused(SKIPS_HOOKS)
         # S5 re-review: another user's global config, as with `HOME=`
@@ -1234,16 +1352,22 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
                 continue
         if start is not None and not reader:
             _judge_no_verify(words[start:])
+        elif not reader and not quoted and _spells_skip(words):
+            raise Refused(SKIPS_HOOKS)
         elif words and EXPANDS.search(words[0]) and not reader:
             _judge_unseen_head(words)  # `$x commit -n`, `{git,commit} -n`
         _judge_skip_text(words, raw, start, reader)
         at = raw.index(words[0]) + 1 if words and words[0] in raw else 1
         said = " ".join(raw[at:])  # what a reader prints, past `command`, `LANG=C`
-        if piped and state["fed_skip"] and not reader:
+        fed_skip = state["fed_skip"] if piped else None
+        if fed_skip and not reader and (fed_skip != "quoted" or _runs_text(words)):
             raise Refused(SKIPS_HOOKS)
-        state["fed_skip"] = reader and (
-            _runs_skip(said) or (piped and state["fed_skip"])
-        )
+        state["fed_skip"] = None
+        if reader:  # "quoted": a skip only where a shell runs it (S7)
+            own = "git" if _runs_skip(said, True) else None
+            state["fed_skip"] = own or fed_skip
+            if not state["fed_skip"] and not quoted and _runs_skip(said):
+                state["fed_skip"] = "quoted"
         runs_git = start is not None or any(EXPANDS.search(w) for w in words[1:])
         if name_of(words) in EXPANDERS and runs_git and piped and state["said_skip"]:
             raise Refused(SKIPS_HOOKS)  # `echo commit -n | xargs git` (S4 #4)
@@ -1264,6 +1388,14 @@ def judge_command(command: str, cwd: str | None, inherited: dict | None = None) 
             _judge_mention(words, raw, start, {**state, "lost": state["lost"] or moved})
         if start is not None:
             _track(words[start:], state)
+    plain = _plain_hashes(outer)
+    if plain != outer:
+        judge_command(plain, cwd, inherited, quoted)
+    # last, so that a hook skip is named as one (S5); as the shell reads the words (F24)
+    unquoted = QUOTE_CHARS.sub("", outer)
+    if GIT_WORD.search(unquoted) or _names_glob_git(unquoted):
+        if redefines(text, EXEMPT) or redefines(outer, EXEMPT):
+            raise Refused(f"{UNRESOLVED} (it redefines a command that only reads)")
 
 
 def _powershell(command: str) -> str:
@@ -1301,13 +1433,19 @@ def judge(raw: str) -> str | None:
         return None
     except Refused as refused:
         return str(refused)
+    except re.error:  # `[e-d]` on Python 3.9: it may name any program (BUG-423)
+        return "the guard could not check this command"
     except Exception:  # D5 (a): never let a broken guard wave a push through
         # the command alone once read: a folder named git/push-x must not refuse `ls`
         text = command if isinstance(command, str) else raw
         # TD-209 S4: an alias names no push, so any text naming git counts; TD-237 S5:
         # so does any text the pre-gate sent here (`x=g; ${x}it commit -n # don't`)
         words = re.split(r"[\s;|&()<>]+", QUOTE_CHARS.sub("", text))  # a glob only
-        judged = _judged(text, globs=False) or any(map(_is_git, words))  # if git: S5
+        try:
+            named = any(map(_is_git, words))  # if git: S5
+        except re.error:  # as above
+            named = True
+        judged = named or _judged(text, globs=False)
         return "the guard could not check this command" if judged else None
 
 
