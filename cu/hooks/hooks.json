@@ -34,5 +34,8 @@
         ]
       }
     ]
-  }
+  },
+  "modules": [
+    "./running_version.mjs"
+  ]
 }
