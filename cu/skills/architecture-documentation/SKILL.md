@@ -1,8 +1,8 @@
 ---
 name: architecture-documentation
 description: Architecture document authoring skill providing templates for Architecture Decision Records (ADRs), technical design specifications, and API endpoint documentation. Use when creating, reviewing, or maintaining architecture documentation artefacts.
-version: 1.2.0
-last_updated: '2026-11-21'
+version: 1.2.1
+last_updated: '2026-12-28'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: the enterprise-architect role | Secondary: the project-management and pre-sales roles, any agent producing architecture documentation'
 ---
@@ -120,7 +120,9 @@ instances. Write it up."
      network, so name the encryption-in-transit requirement.
 4. **Index it**: add the row to the ADR index with the same status and, if the index has a
    Recommended Sequencing diagram, add `ADR-042` to it as an explicit node; then run
-   `scripts/check-adr-index.py`, which must exit 0.
+   `scripts/check-adr-index.py`, which must exit 0. On Claude Code with the `cu` plugin, run
+   `cu-rules validate adr` from the project root instead: the cu self guard refuses an interpreter
+   run on the plugin's own copy.
 
 ### When Information Is Missing or a Check Fails
 

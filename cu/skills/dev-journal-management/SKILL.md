@@ -1,8 +1,8 @@
 ---
 name: dev-journal-management
 description: Create and manage development journal entries capturing session work, decisions, and learnings. Provides the journal template as a skill resource and documents the authoring method for interactive and command-driven workflows. Use when generating dev-journal entries, understanding journal structure, or guiding session-capture workflows.
-version: 1.4.0
-last_updated: '2026-11-21'
+version: 1.4.1
+last_updated: '2026-12-28'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: /cu:dev-journal command | Secondary: any agent capturing session context'
 ---
@@ -76,6 +76,10 @@ structure. Run it after authoring a journal:
 ```bash
 uv run python ${CLAUDE_PLUGIN_ROOT}/skills/dev-journal-management/scripts/check-journal-conformance.py .
 ```
+
+On Claude Code with the `cu` plugin, run `cu-rules validate journal` instead (`journal-coverage`
+checks that each finished story has an entry): the cu self guard refuses an interpreter run on the
+plugin's own copy.
 
 It skips historical (pre-cutoff) entries by design. This is the skill's self-contained quality suite
 , it travels with the skill to every deployed harness.

@@ -227,3 +227,17 @@ def _run(text: str, i: int) -> str:
     kinds = {"'": SINGLE, '"': DOUBLE, "$": ANSI_QUOTED}
     found = kinds.get(text[i], OPERATORS).match(text, i)
     return found[0] if found else text[i]
+
+
+PRINTED = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)")
+PRINTS = 20  # `$(...)` in one another; deeper ones stay as they are
+
+
+def in_words(command: str) -> str:
+    """Each `$(...)` as a variable: `rm -rf $(pwd)/.claude` is one command, which the
+    lexer cuts at the parentheses (BUG-428 S4)."""
+    for _ in range(PRINTS):
+        command, changed = PRINTED.subn("$cu_printed_", command)
+        if not changed:
+            break
+    return command

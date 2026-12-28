@@ -182,7 +182,8 @@ fi
 if [ "$1" = validate ]; then
   shift
   usage() {
-    echo "usage: cu-rules validate verify <story> <stage> | status <story> | audit" >&2
+    echo "usage: cu-rules validate verify <story> <stage> | status <story> | audit |" \
+      "story [<story>] | epic [<epic>] | kanban | journal | journal-coverage | memory-bank | memory-consistency | adr" >&2
     exit 2
   }
   matches() {  # one line only: grep -x would accept any line of several
@@ -190,25 +191,98 @@ if [ "$1" = validate ]; then
 '*) return 1 ;; esac
     printf '%s\n' "$1" | grep -Eqx "$2"
   }
-  case "$#:$1" in 3:verify | 2:status | 1:audit) ;; *) usage ;; esac
+  case "$#:$1" in
+    3:verify | 2:status | 1:audit | [12]:story | [12]:epic) ;;
+    1:kanban | 1:journal | 1:journal-coverage | 1:memory-bank | 1:memory-consistency | 1:adr) ;;
+    *) usage ;;
+  esac
   if [ "$#" -ge 2 ]; then matches "$2" '[A-Z]{2,4}-[0-9]{1,4}[a-z]?' || usage; fi
   if [ "$#" -eq 3 ]; then matches "$3" 'S([0-9]|10)_[A-Z_]{2,40}' || usage; fi
-  script="$here/../tools/pipeline_validator.py"
-  ok='import tarfile, yaml; tarfile.data_filter'  # S5 needs the data filter (3.11.4+)
+  if [ "$1" = epic ] && [ "$#" -eq 2 ]; then
+    case "$2" in EP-*) ;; *) usage ;; esac
+  fi
+  case "$1:${2-}" in story:EP-*) usage ;; esac  # an epic has rules of its own
+  holds() {  # the documentation folder that holds $1, as the scripts find it (TD-178)
+    for docs in ${COPPER_DOCS_ROOT:+"$COPPER_DOCS_ROOT"} docs-copper docs .; do
+      case "$docs" in /*) ;; *) docs="$PWD/$docs" ;; esac
+      if [ -d "$docs/$1" ]; then return; fi
+      if [ -n "${COPPER_DOCS_ROOT-}" ]; then break; fi
+    done
+    echo "cu-rules validate: no $1 folder here; nothing checked" >&2
+    exit 2
+  }
+  filled() {  # no file in $1 that the check reads (its name, else a line): not a pass
+    holds "$1"
+    if [ -z "$(find "$docs/$1/" -name '*.md' ! -name README.md \
+      \( -name "$2" -o -exec grep -q "$3" {} \; \) -print | head -n 1)" ]; then
+      echo "cu-rules validate: no file to check in $docs/$1" >&2
+      exit 2
+    fi
+  }
+  ok='import sys, yaml; sys.exit(sys.version_info < (3, 8))' needs='PyYAML (3.8+)'
+  case "$1" in
+    verify | status | audit)
+      script="$here/../tools/pipeline_validator.py"  # its S5 check needs the data filter (3.11.4+)
+      ok='import tarfile, yaml; tarfile.data_filter'
+      needs='PyYAML and tarfile.data_filter (3.11.4+)'
+      set -- "$@" --root "$PWD"
+      ;;
+    story | epic)
+      kind=$1 id=${2-}
+      holds roadmap/backlog
+      backlog="$docs/roadmap/backlog"
+      case "$kind:$id" in
+        story:) set -- "$backlog" ;;
+        epic:) set -- "$backlog"/EP-*.md ;;
+        *) set -- "$backlog/$id"[-.]*md ;;
+      esac
+      if [ ! -e "$1" ]; then
+        echo "cu-rules validate: no card for $kind $id in $backlog" >&2
+        exit 2
+      fi
+      if [ "$kind" = epic ]; then script="$here/../skills/backlog-management/scripts/epic-validator.py"; else
+        script="$here/../skills/backlog-management/scripts/user-story-validator.py"
+      fi
+      ;;
+    kanban)
+      script="$here/../skills/backlog-management/scripts/check-kanban-board.py"
+      set -- "$PWD"
+      ;;
+    journal)
+      script="$here/../skills/dev-journal-management/scripts/check-journal-conformance.py"
+      filled dev-journal '*[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*' '^entry_date:'; set -- "$PWD"
+      ;;
+    journal-coverage)
+      script="$here/../skills/framework-authoring/scripts/check-dev-journal-coverage.py"
+      filled roadmap/backlog '' '^status:.*Done'; set -- "$PWD"
+      ;;
+    memory-bank)
+      script="$here/../skills/framework-authoring/scripts/prune-memory-bank.py"
+      filled memory-bank activeContext.md '$.'; set -- "$PWD" --check
+      ;;
+    memory-consistency)
+      script="$here/../skills/framework-authoring/scripts/check-memory-bank-consistency.py"
+      set -- "$PWD"
+      ;;
+    adr)
+      script="$here/../skills/architecture-documentation/scripts/check-adr-index.py"
+      filled architecture/adr 'ADR-*' '$.'; set -- "$PWD"
+      ;;
+  esac
   for py in /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3 python3 python; do
     if command -v "$py" >/dev/null 2>&1 && "$py" -I -c "$ok" 2>/dev/null; then
-      exec "$py" -I "$script" "$@" --root "$PWD"
+      exec "$py" -I "$script" "$@"
     fi
   done
   if command -v py >/dev/null 2>&1 && py -3 -I -c "$ok" 2>/dev/null; then
-    exec py -3 -I "$script" "$@" --root "$PWD"
+    exec py -3 -I "$script" "$@"
   fi
   for py in "$PWD/.venv/bin/python" "$PWD/.venv/Scripts/python.exe"; do  # never made
     if [ -f "$py" ] && "$py" -I -c "$ok" 2>/dev/null; then
-      exec "$py" -I "$script" "$@" --root "$PWD"
+      exec "$py" -I "$script" "$@"
     fi
   done
-  echo "cu-rules validate: no Python with PyYAML and tarfile.data_filter (3.11.4+)" \
+  echo "cu-rules validate: no Python with $needs" \
     "found (tried /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3 python3 python, py -3, .venv); install PyYAML for one of them, not with" \
     "pip install --user: the validator runs isolated, -I (TD-226)" >&2
   exit 2

@@ -58,6 +58,9 @@ ROLLING = {
     "systemPatterns.md": "archive/systemPatterns-archive.md",
 }
 
+# Every core live file has a budget; the last three are never rolled.
+CORE_FILES = (*ROLLING, "projectbrief.md", "productContext.md", "techContext.md")
+
 # A closed-history block. Anchored on the shape the bank ACTUALLY uses across all
 # 30 existing blocks (`## Session 2026-09-27: US-263 , ...`), not the
 # `### Session N:` form the command prescribed and nothing ever wrote.
@@ -166,7 +169,9 @@ def _budgets(root: Path) -> dict[str, int]:
     candidates = [
         root / "kits/core/rules/03a-memory-bank.rules.md",
         root / ".claude/rules/03a-memory-bank.rules.md",
+        root / ".claude/rules/cu/03a-memory-bank.rules.md",  # `/cu:rules install`
         root / ".opencode/rules/03a-memory-bank.rules.md",
+        Path.home() / ".claude/rules/cu/03a-memory-bank.rules.md",  # for the user
     ]
     rule = next((c for c in candidates if c.is_file()), None)
     if rule is None:
@@ -482,6 +487,9 @@ def _over_budget(root: Path) -> tuple[list[str], str | None]:
                 else f"over its {budget} Rule 03a budget"
             )
             over.append(f"{name} is {n} tokens, {how}")
+    unread = [n for n in CORE_FILES if n not in budgets and (mb / n).is_file()]
+    if unread:  # BUG-428 S5: a table without the row passed a file of any size
+        return over, f"the budget table has no row for {', '.join(unread)}"
     return over, None
 
 

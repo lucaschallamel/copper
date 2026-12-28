@@ -619,12 +619,15 @@ on Claude Code).
 On Claude Code with the `cu` plugin, run it through the plugin's own program (TD-237):
 `cu-rules validate verify <story-id> <stage>`, `cu-rules validate status <story-id>` or
 `cu-rules validate audit`, from the project root. The cu self guard passes it; it refuses an
-interpreter run on the cached script (`python3 <cache>/tools/pipeline_validator.py`). The program
-accepts only those three forms (any other argument, `--root` included, exits 2), uses the current
-folder as the root, and runs the validator under a fixed system Python 3.8+ that imports PyYAML,
-else the project's existing `.venv` Python; with neither it exits 2 and says PyYAML is missing. A
-variable set before it reaches the validator: an S5 `verify` run with `COPPER_S5_BASELINE=1` skips
-the default-branch gate and is never S5 evidence (see Security review below).
+interpreter run on the cached script (`python3 <cache>/tools/pipeline_validator.py`). For the
+pipeline validator the program accepts only those three forms (any other argument, `--root`
+included, exits 2), uses the current folder as the root, and runs the validator under a fixed system
+Python 3.8+ that imports PyYAML, else the project's existing `.venv` Python; with neither it exits 2
+and says PyYAML is missing. A variable set before it reaches the validator: an S5 `verify` run with
+`COPPER_S5_BASELINE=1` skips the default-branch gate and is never S5 evidence (see Security review
+below). The other checks run the same way, by name: `cu-rules validate story [<story-id>]`,
+`epic [<epic-id>]`, `kanban`, `journal`, `journal-coverage`, `memory-bank`, `memory-consistency` and
+`adr` (BUG-428).
 
 **Three actions**:
 

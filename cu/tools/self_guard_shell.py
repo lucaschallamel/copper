@@ -6,11 +6,14 @@ import glob
 import os
 import re
 import shlex
-from fnmatch import fnmatch
+import sys
 from functools import lru_cache
 from itertools import islice
 from pathlib import Path
 from typing import NamedTuple
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from push_guard_words import globs  # noqa: E402
 
 PLUGIN_WORDS = {"plugin", "plugins"}
 PLUGIN_OFF = {"disable", "uninstall", "remove", "rm"}
@@ -18,9 +21,6 @@ CU_KEY = re.compile(r"^cu(@.+)?$")
 EVERY = re.compile(r"--all|-[A-Za-z]*a[A-Za-z]*")  # `disable -a`: every plugin
 UNKNOWN = re.compile(r"[$`{}*?\[]")  # the shell fills these in after the guard looks
 NOT_RUN = re.compile(UNKNOWN.pattern + "|guard_inst", re.I)  # `{cp,a,b}`, installer
-GLOB = re.compile(r"[*?\[]")
-VARIABLE = re.compile(r"\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})")
-BRACES = re.compile(r"\{[^{}]*(,|\.\.)[^{}]*\}")  # `{a,b}`, `{1..3}`; never `{}`
 SCOPE = {"-s", "--scope"}  # `plugin disable -s user <name>`: a value, not the name
 GIT_RUNS = ("-O", "--open-files-in-pager")  # `git grep -O<cmd>` runs <cmd> (S4 re #2)
 REDIRECT = re.compile(r"[<>&]*>[<>&|]*")
@@ -33,14 +33,13 @@ READERS = {"cat", "head", "tail", "less", "more", "grep", "egrep", "jq", "wc"}
 READERS |= {"diff", "ls", "stat", "cd", "pushd"}
 LESS_LOG = re.compile(r"--log|-[A-Za-z]*o", re.I)  # `-o f`, `--log-file=f` (BUG-424)
 TRACES = re.compile(r"GIT_TRACE\w*=")  # git writes to the file it names (BUG-424 S5)
-KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!", "{", "}"}
-KEYWORDS |= {"done", "fi", "esac"}
-MOVES = {"cd", "pushd"}  # `walk` follows them: later words resolve from there
 # an inline program may assemble a path from parts (S5 #3): judged on its whole text
 INTERPRETERS = {"python", "python3", "node", "perl", "ruby", "php", "deno", "bun"}
 INTERPRETERS |= {"pwsh", "powershell", "osascript", "lua", "Rscript"}
 GIT_READS = {"diff", "log", "show", "status", "blame", "add", "commit", "ls-files"}
 GIT_READS |= {"grep"}  # none writes the file it names (add and commit write .git)
+GIT_TAKES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+GIT_TAKES |= {"--attr-source", "--super-prefix"}  # git options with a value
 SED_E = {"-e", "--expression"}
 SED_SAFE = {"--quiet", "--silent", "--regexp-extended", "--separate", "--posix", *SED_E}
 SED_SAFE |= {"--unbuffered", "--null-data", "--debug", "--sandbox"}  # print only
@@ -142,8 +141,12 @@ def reads_only(words: list[str]) -> bool:
     if head == "git":
         if any(w.startswith(GIT_RUNS) for w in rest):
             return False
-        verbs = [w for w in rest[1:] if not w.startswith("-")]
-        return bool(verbs) and verbs[0] in GIT_READS
+        for before, word in zip(rest, rest[1:]):
+            if before in GIT_TAKES:  # `git -C log clean`: `log` is a folder (BUG-428)
+                return False
+            if not word.startswith("-"):
+                return word in GIT_READS
+        return False
     if head in ("less", "more") and any(LESS_LOG.match(w) for w in rest[1:]):
         return False
     return head in READERS
@@ -224,69 +227,6 @@ def plugin_off(words: list[str], markets: set[str]) -> bool:
     return any(CU_KEY.match(w) or EVERY.fullmatch(w) for w in after)
 
 
-def _forms(paths: set[Path], cwd: str) -> set[str]:
-    """How a command may name each path: absolute, relative, and every tail of two
-    parts or more (`hooks/pre-push`); never a bare one-part tail (S4 re #10)."""
-    forms = set()
-    for path in paths:
-        parts = path.parts
-        tails = {"/".join(parts[i:]) for i in range(1, len(parts) - 1)}
-        forms |= {str(path), os.path.relpath(path, cwd)} | tails
-    return forms
-
-
-def names_path(word: str, paths: set[Path], cwd: str, deep: bool = True) -> bool:
-    """`deep`: the path itself, or text holding it (`sed -i x .git/hooks/pre-push`);
-    otherwise only the path itself (a folder: `rm -rf .husky`, not `.husky/x`)."""
-    forms, bare = _forms(paths, cwd), os.path.expanduser(word.rstrip("/"))  # run-6 #13
-    if bare in forms or (deep and any(f in word for f in forms if "/" in f)):
-        return True
-    pattern = BRACES.sub("*", bare)  # braces as a glob (S4 re #9); `{}` is text
-    if GLOB.search(pattern) and re.sub(r"[*?/\[\]]", "", pattern):  # never bare `*`
-        return any(fnmatch(f, pattern) for f in forms)
-    try:
-        return same(Path(cwd, os.path.expanduser(bare)).resolve(), paths)
-    except (OSError, ValueError):
-        return False
-
-
-def same(path: Path, paths: set[Path]) -> bool:
-    """`path` is one of `paths`, in any case where the file system may (run-5 #8)."""
-    if path in paths:
-        return True
-    if os.name == "nt" or os.uname().sysname == "Darwin":
-        return str(path).casefold() in {str(p).casefold() for p in paths}
-    return False
-
-
-COPIERS = {"cp", "mv", "rsync", "ln", "install", "ditto", "rclone"}
-
-
-def copies_over(words: list[str], homes: set[Path], cwd: str) -> bool:
-    """A copy or move of a `.claude` folder (also through a glob or braces) onto a
-    settings home or the folder that holds one (S7 delta #6: `cp -r x/.claude ~`;
-    `cp -r templates/.claude out/` passes)."""
-    rest = launched(words)
-    if not rest or Path(rest[0]).name not in COPIERS:
-        return False
-    args = [w for w in rest[1:] if not w.startswith("-")]
-    target = next((rest[i + 1] for i, w in enumerate(rest[:-1]) if w == "-t"), None)
-    sources, dest = (args, target) if target else (args[:-1], args[-1] if args else "")
-
-    def named(w: str) -> bool:
-        base = BRACES.sub("*", os.path.basename(w.rstrip("/")))
-        return (
-            fnmatch(".claude", base.casefold())
-            if GLOB.search(base)
-            else base.casefold() == ".claude"
-        )
-
-    if not any(named(w) for w in sources):
-        return False
-    place = Path(cwd, os.path.expanduser(dest)).resolve()
-    return place in homes or place in {h.parent for h in homes}
-
-
 def inline_program(words: list[str]) -> str:
     """The text of a segment that runs an interpreter, or "" when it does not."""
     rest = launched(words)  # `env python3 -c ...`, `uv run python ...` (run-6 #11)
@@ -302,88 +242,10 @@ def assigned(segments: list[list[str]]) -> str:
     )
 
 
-def walk(segments: list[list[str]], cwd: str, transient: list[bool] | None = None):
-    """Each command with the folder it runs in: a `cd` or `pushd` earlier in the
-    same command moves it (S4 re2 #1); a folder the guard cannot know is None: a
-    name the shell fills in, `cd -`, `popd`, a folder that does not exist, or a `cd`
-    that may not last (`transient`, from `lex`: run-6 #15, S7 delta #5)."""
-    here: str | None = cwd
-    for i, words in enumerate(segments):
-        yield words, here
-        rest = _command(words)
-        head = rest[0] if rest else ""
-        if head in MOVES:
-            target = _target(rest)
-            known = here is not None and not UNKNOWN.search(target) and target != "-"
-            moved = Path(here or ".", os.path.expanduser(target)).resolve()
-            lasts = not (transient and i < len(transient) and transient[i])
-            here = str(moved) if known and moved.is_dir() and lasts else None
-        elif head == "popd":
-            here = None
-        elif head == "eval" and re.search(r"\b(cd|pushd|popd)\b", " ".join(rest)):
-            here = None  # `eval "cd x"` moves this shell
-
-
-def _target(rest: list[str]) -> str:
-    """The folder word of a `cd`: `-` is the folder before, not an option."""
-    args = [w for w in rest[1:] if w == "-" or not w.startswith("-")]
-    return args[0] if args else "~"
-
-
-def _filled(text: str, here: str, given: dict[str, str]) -> str:
-    """Variables filled in: the call's own, `$PWD`, `$HOME` and where the settings live,
-    nothing else from outside the call."""
-    config = os.environ.get("CLAUDE_CONFIG_DIR") or "~/.claude"
-    known = {"HOME": "~", "CLAUDE_CONFIG_DIR": config, **given, "PWD": here}
-    return VARIABLE.sub(lambda m: known.get(m[1] or m[2], m[0]), text)
-
-
-def _spelt_out(target: str, here: str, given: dict[str, str]) -> str:
-    """Variables filled in and the first of each `{a,b}`: macOS's bash 3.2 follows the
-    first folder a `cd` is given."""
-    target = _filled(target, here, given)
-    for _ in range(4):
-        target = re.sub(r"\{([^{},]*),[^{}]*\}", r"\1", target)
-    return os.path.expanduser(target)
-
-
-def _goes_to(typed: str, here: str, given: dict[str, str]) -> str | None:
-    """The one folder a `cd` with this target leads to now, else None."""
-    target = _spelt_out(typed, here, given)
-    if not GLOB.search(target):
-        moved = Path(here, target)
-        return str(moved.resolve()) if moved.is_dir() else None
-    if len(GLOB.findall(target)) > 8 or typed.count("/") > 8:
-        return None  # shortcut: a deep pattern would search the disk; not followed
-    pattern = os.path.join(glob.escape(here), target.rstrip("/"), "")
-    folders = list(islice(glob.iglob(pattern), 2))
-    return str(Path(folders[0]).resolve()) if len(folders) == 1 else None
-
-
-def reached(segments: list[list[str]], cwd: str, ends: list[End]) -> list:
-    """Each command with the folder it runs in when every `cd` works, read as a shell
-    does: a `cd` in parentheses lasts until they close, one before `|` or `&` moves
-    nothing after it, one before `||` lasts. `walk` gives None there. Judged as well as
-    `walk`, never instead (BUG-424 D7)."""
-    out, stack, given, before = [], [cwd], {}, cwd
-    for words, end in zip(segments, ends):
-        del stack[end.least + 1 :]
-        stack += [stack[-1]] * (end.depth + 1 - len(stack))
-        here = stack[-1]
-        out.append((words, here))
-        for name, _, value in (w.partition("=") for w in words if ASSIGNMENT.match(w)):
-            given[name] = _filled(value, here, given)
-        rest = words
-        while rest and (rest[0] in KEYWORDS or rest[0] in ("builtin", "command")):
-            rest = rest[1:]
-        rest = _command(rest)
-        if rest[:1] == ["popd"]:
-            stack[-1] = cwd
-        elif rest and rest[0] in MOVES and end.token not in ("|", "|&", "&"):
-            typed = _target(rest)
-            to = before if typed == "-" else _goes_to(typed, here, given)
-            stack[-1], before = to or here, here
-    return out
+def expanded(pattern: str, here: str, most: int) -> set[str]:
+    """Up to `most` paths a shell in `here` gives for this glob, read both ways."""
+    ways = [os.path.join(glob.escape(here), p) for p in globs(pattern)]
+    return {f for w in ways for f in islice(glob.iglob(w), most)}
 
 
 @lru_cache(maxsize=4)

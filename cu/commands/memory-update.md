@@ -138,6 +138,12 @@ against the file that will actually be committed.
 uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/prune-memory-bank.py .
 ```
 
+On Claude Code with the `cu` plugin, `cu-rules validate memory-bank` says whether a roll is needed.
+Read its answer, not only its exit code: `PARTIAL` with exit 0 means the file sizes were not checked
+(the Python it uses has no `tiktoken`, or a file has no budget row). The roll itself writes, so it
+is not one of those checks, and the cu self guard refuses an interpreter run on the plugin's copy of
+the script: ask the user to run it in their own terminal.
+
 | Invocation  | Use                                                                              |
 | ----------- | -------------------------------------------------------------------------------- |
 | (no flag)   | Perform the roll: append to the archive, confirm, then remove from the live file |
@@ -200,7 +206,8 @@ uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/check-mem
 ```
 
 This guards the current-state `**Framework counts**` line + `**Last Updated**` dates (the automated
-form of checks 1 + 3). Exit 0 = consistent. Run it before reporting the update complete.
+form of checks 1 + 3). Exit 0 = consistent. Run it before reporting the update complete. On Claude
+Code with the `cu` plugin, run `cu-rules validate memory-consistency` instead.
 
 ---
 

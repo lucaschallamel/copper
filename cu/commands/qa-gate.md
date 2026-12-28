@@ -117,6 +117,9 @@ quality_gates:
 uv run python ${CLAUDE_PLUGIN_ROOT}/skills/backlog-management/scripts/user-story-validator.py docs-copper/roadmap/backlog/
 ```
 
+On Claude Code with the `cu` plugin, run `cu-rules validate story` instead: the cu self guard
+refuses an interpreter run on the plugin's own copy.
+
 **What it checks**: All backlog story files conform to the user-story template (frontmatter fields,
 Progress updates block, body structure).
 

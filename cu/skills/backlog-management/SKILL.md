@@ -1,8 +1,8 @@
 ---
 name: backlog-management
 description: Create, review, and validate backlog items using structured templates and story-type guidance. Provides the user story template, eight story-type guidance files, and three Python validation scripts as skill resources, plus a story-type selection guide for choosing the right backlog item format. Use when authoring user stories, epics, bugs, technical debt items, security items, spikes, CI items, or risk actions.
-version: 1.2.1
-last_updated: '2026-12-06'
+version: 1.2.2
+last_updated: '2026-12-28'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: any agent or command creating or reviewing backlog items | Secondary: sprint planning, backlog grooming, story kickoffs'
 ---
@@ -313,6 +313,11 @@ quality rules on backlog items and are invoked by both the local test suite and 
 | `user-story-validator.py`   | Validates backlog stories (US, TD, CI, SP, SEC, RA) against frontmatter, progress-block, and body-section rules | `python3 scripts/user-story-validator.py <path>`          |
 | `epic-validator.py`         | Validates epic structure; recounts stated counters and checks the epic status against its children (TD-202)     | `python3 scripts/epic-validator.py <path>` (needs PyYAML) |
 | `progress-block-autofix.py` | Inserts or normalises the required collapsible progress block in supported story files                          | `python3 scripts/progress-block-autofix.py <path>`        |
+
+On Claude Code with the `cu` plugin, run the validators from the project root by name:
+`cu-rules validate story [<story-id>]`, `cu-rules validate epic [<epic-id>]`,
+`cu-rules validate kanban`. The cu self guard refuses an interpreter run on the plugin's own copy of
+a script.
 
 ### Exit Codes
 
