@@ -183,12 +183,12 @@ evidence prose is the author's own account and never verifies an AC.
 
 #### Version Control & Deployment (always)
 
-| #   | Criterion                  | Verification Method                                                                           |
-| --- | -------------------------- | --------------------------------------------------------------------------------------------- |
-| VC1 | **[CD] Commit Discipline** | Status output `stage_commits` has a commit for each completed stage                           |
-| VC2 | **Branch Clean**           | Run `git status --porcelain` - must be empty                                                  |
-| VC3 | **Deployment Ready**       | Status output `pr_readiness.ready_for_pr == true` (an S9 field: WARN at S7, re-checked at S9) |
-| VC4 | **Rollback Plan**          | N/A for framework commands (SKIP)                                                             |
+| #   | Criterion                  | Verification Method                                                                                                                                 |
+| --- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| VC1 | **[CD] Commit Discipline** | Status output `stage_commits` has a commit for each completed checkpoint stage (S1, S3, S6 and S9, `/cu:pipe` Phase 4.6); a bypassed stage has none |
+| VC2 | **Branch Clean**           | Run `git status --porcelain` - must be empty                                                                                                        |
+| VC3 | **Deployment Ready**       | Status output `pr_readiness.ready_for_pr == true` (an S9 field: WARN at S7, re-checked at S9)                                                       |
+| VC4 | **Rollback Plan**          | N/A for framework commands (SKIP)                                                                                                                   |
 
 ---
 

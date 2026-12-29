@@ -1,7 +1,7 @@
 // Puts "COPPER <version>" on a row above the person's own terminal status line
 // (US-424). The version is the loaded plugin's, so an open session keeps showing the
-// one it runs after an update, until it is reloaded or restarted.
-export const register = on => {
+// one it runs after an update, until it is reloaded or restarted. `more` follows it.
+export const register = (on, more = '') => {
   let label
 
   on('ui.render', { component: 'StatusLine' }, async ($, e, next) => {
@@ -9,7 +9,7 @@ export const register = on => {
       const manifest = await $.fs.read(`${$.plugin.root}/.claude-plugin/plugin.json`)
       const { version } = JSON.parse(manifest)
       if (!version) return next(e)
-      label = `COPPER ${version}`
+      label = `COPPER ${version}${more}`
     }
     const { text: own, maxRows } = e.props
     // Claude Code cuts a changed text at `maxRows` rows, an unchanged one never: with

@@ -1,7 +1,7 @@
 ---
 title: 'Fresh-Context Review , who reviews at S4, S5 and S7, and what they may see'
-version: '1.1.0'
-last_updated: '2026-12-23'
+version: '1.1.1'
+last_updated: '2026-12-28'
 maintained_by: 'Lucas Challamel'
 ---
 
@@ -122,7 +122,8 @@ A review is **not independent** when:
 
 Then the author reviews inline, the report's Inputs section opens with
 `Not independent: <the reason>`, and the stage evidence in the pipeline YAML carries the same line.
-A review that is not independent is never presented as if it were **[KBT]**.
+`reviewed_commit` is then the commit the author read: S10 checks it after the merge (US-400). A
+review that is not independent is never presented as if it were **[KBT]**.
 
 ## At S7: acceptance criteria from the files
 

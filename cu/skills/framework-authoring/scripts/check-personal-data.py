@@ -57,13 +57,13 @@ finding and is individually defensible, but predicting whether a given file is s
 should not require reading 600 lines plus three review artefacts. This table is that
 map; keep it correct when changing a rule.
 
-  SCANNED                kits/ and docs-copper/            (SCAN_ROOTS, C7)
-  NOT SCANNED            tests/ and .obsidian/ fixtures    (EXCLUDED_PREFIXES, C7)
+  SCANNED                kits/, docs-copper/ and docs/     (_scan_roots, C7)
+  NOT SCANNED, counted   tests/ and .obsidian/ fixtures    (EXCLUDED_DIRS, C7)
                          .DS_Store and friends             (EXCLUDED_NAMES, C7)
                          binary/Office containers          (BINARY_SUFFIXES, F2/F17)
 
   REFUSE (exit 1)                                 kits/    docs-copper/roadmap/
-    absolute home path (POSIX + Windows)          yes      yes, except dated records
+    absolute home path (POSIX + Windows)          yes      yes, except listed records
     FILLED Rule 00 (user-profile file)            yes, except a personal kit's own
                                                   (FLAGGED on every run); docs: yes
     salted denylist hit                           yes      yes
@@ -77,6 +77,9 @@ map; keep it correct when changing a rule.
     authorship key naming an individual           yes      yes  (aggregated, T3)
 
   EXIT 2 (fail closed)   absent tree | empty tree | zero files scanned | bad config
+                         | a repository with no documentation file
+                         | a scan root that is a link or a file
+                         | a folder that cannot be read
                          , DIVERGES from SEC-001, which returns 0 here (AC4)
 
 WHY THE EXEMPTIONS EXIST , each is a distinction, not a hole:
@@ -88,9 +91,10 @@ WHY THE EXEMPTIONS EXIST , each is a distinction, not a hole:
     that REFERENCES one for use; without this the control could not be documented.
     Narrow: only the two REFERENCE-shaped rules are exempt. Every CONTENT-shaped rule
     still applies, so prose cannot become a hiding place.
-  * dated records (C7)    , dev journals and closed audit trails are immutable by
+  * listed records (C7)   , dev journals and closed audit trails are immutable by
     convention; their logins are already public in git history, so redacting them would
-    destroy an accurate record without un-publishing anything.
+    destroy an accurate record without un-publishing anything. Each one is listed with
+    its checksum (HOME_PATH_RECORDS): a new or changed record is not exempt.
   * a personal kit (US-423) , a kit whose folder AND kit.md name a personal namespace
     (`lc`) exists to carry its owner's profile. Exempt from the FILLED Rule 00 refusal
     only, never silently. It holds only while the source repository and the kit's
@@ -113,6 +117,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -166,47 +171,73 @@ _SELF_PATTERN_MARKER = re.compile(
 # gate permanently red on its own machinery , the F0 lesson generalised. The boundary
 # is public CONTENT trees; machinery-that-describes-content is excluded by
 # construction and named here rather than left implicit.
-# TD-178: the documentation half of the scan set is DISCOVERED, not hardcoded. The
-# gate ALREADY fails closed (exit 2) when a scan root is absent or empty , that
-# contract is preserved exactly; only how the directory is FOUND changes.
+# TD-178: the documentation half of the scan set is DISCOVERED, not hardcoded. Every
+# folder of these names is scanned, in any letter case and whatever it holds: a rule
+# that chooses between them lets a branch choose what is read (US-400 S5).
 SCAN_ROOTS_STATIC = ("kits",)
-DOCS_ROOT_ENV = "COPPER_DOCS_ROOT"
 DOCS_ROOT_CANDIDATES = ("docs-copper", "docs")
-DOCS_ROOT_MARKERS = ("roadmap", "dev-journal", "memory-bank")
 
 
-def _resolve_docs_root_name(root: Path) -> str:
-    """The documentation directory NAME, by DISCOVERY ONLY (TD-178 S5 A1).
+def _scan_roots(root: Path) -> list[Path]:
+    """The folders to scan, by DISCOVERY ONLY (TD-178 S5 A1).
 
     **`COPPER_DOCS_ROOT` is deliberately NOT honoured here.** Every other guard
     accepts it, because for them the root is a portability question. For this gate it
-    is a SECURITY BOUNDARY: `scan_roots` decides what the privacy gate looks at, and
-    an env var that shrinks it is a bypass, not a convenience.
-
-    Measured before this change: with a refusal payload (an absolute home path) under
-    `docs-copper/`, the baseline scan REFUSED at exit 1; pointing `COPPER_DOCS_ROOT`
-    at an in-tree decoy made the same tree PASS at exit 0. Both runs reported "2 of 2
-    walked" , identical arithmetic over different sets, which is why a count did not
-    reveal it and a refusal payload did.
+    is a scope question: a variable that moves the scan is a privacy-gate bypass.
 
     `PERSONAL_DATA_CONFIG` is NOT a precedent for this: it selects detection TOKENS,
     never the SCOPE that is scanned.
     """
-    for name in DOCS_ROOT_CANDIDATES:
-        candidate = root / name
-        if candidate.is_dir() and any(
-            (candidate / m).is_dir() for m in DOCS_ROOT_MARKERS
-        ):
-            return name
-    return DOCS_ROOT_CANDIDATES[0]
+    docs = sorted(p for p in root.iterdir() if p.name.lower() in DOCS_ROOT_CANDIDATES)
+    roots = [*(root / name for name in SCAN_ROOTS_STATIC), *docs]
+    for folder in roots:
+        if folder.is_symlink() or not folder.is_dir():
+            raise ValueError(f"{folder} is a link or a file, not a folder")
+    return roots
+
+
+def _raise(exc: OSError) -> None:
+    raise exc
+
+
+def _files_in(folder: Path) -> list[Path]:
+    """Every file and link under a scan root. A link to a folder, or to nothing, is not
+    a file; it is kept because `check_file` refuses it. A folder that cannot be read
+    raises: `rglob` would skip it without a word, and so would `is_file` on Python 3.14
+    for a folder that can be listed but not entered."""
+    found = []
+    for here, dirs, files in os.walk(folder, onerror=_raise):
+        paths = [Path(here, name) for name in (*dirs, *files)]
+        modes = [(p, p.lstat().st_mode) for p in paths]
+        found += [p for p, m in modes if stat.S_ISLNK(m) or stat.S_ISREG(m)]
+    return sorted(found)
+
+
+def _left_out(path: Path, root: Path) -> bool:
+    parents = path.relative_to(root).parts[:-1]
+    return path.name in EXCLUDED_NAMES or bool(EXCLUDED_DIRS.intersection(parents))
+
+
+def _collect(root: Path) -> tuple[list[Path], int]:
+    """Every file to check, and how many were left out. Raises when a folder that must
+    be read was not."""
+    kits, *docs = _scan_roots(root)
+    every = [p for folder in (kits, *docs) for p in _files_in(folder)]
+    assets = [p for p in every if not _left_out(p, root)]
+    # Only a repository must have documentation: signing scans a tree of kits alone.
+    # No branch can add or remove `.git`.
+    in_docs = any(not p.is_relative_to(kits) for p in assets)
+    if not in_docs and (root / ".git").exists():
+        names = " or ".join(DOCS_ROOT_CANDIDATES)
+        raise ValueError(f"no documentation file under {names} in {root}")
+    if not assets:
+        raise ValueError(f"0 files under {kits}")
+    return assets, len(every) - len(assets)
 
 
 # Excluded within those roots: vendored third-party bundles (their build artefacts
 # carry the plugin authors' paths, not ours) and test/fixture trees.
-EXCLUDED_PREFIXES = (
-    ".obsidian/",
-    "tests/",
-)
+EXCLUDED_DIRS = frozenset({".obsidian", "tests"})
 # Untracked OS artefacts (.DS_Store) are gitignored, so they never cross the egress
 # boundary this gate defends. Scanning them produced fail-closed refusals for files
 # git will never ship , a false positive that would train click-through.
@@ -235,20 +266,32 @@ _PROSE_PREFIXES = (
 # history, so redaction here would not un-publish anything; it would only destroy an
 # accurate record while leaving the disclosure intact.
 #
-# They are therefore EXEMPT FROM THE HOME-PATH RULE ONLY, and the exemption is
-# deliberately dated: anything created from 2026-09 onward is NOT exempt, so the gate
-# binds all new writing while leaving the archive intact. Every other rule still
-# applies. Recorded as residual R12 with an owner, not silently dropped.
+# They are therefore EXEMPT FROM THE HOME-PATH RULE ONLY, one file at a time: each is
+# listed with its checksum, so the gate binds all new writing, and every change to an
+# old record, while leaving the archive intact. Every other rule still applies. The list
+# is a `sha256sum` file, so `sha256sum <record>` prints the line to add; a branch that
+# adds one shows it in its diff, and every run prints how many were used. Residual R12.
+# These paths are below the documentation folder, whichever name it has.
+HOME_PATH_RECORDS = "roadmap/pipeline-audit-trail/home-path-records.sha256"
 _HISTORICAL_PREFIXES = (
-    "docs-copper/dev-journal/",
-    "docs-copper/roadmap/pipeline-audit-trail/",
-    "docs-copper/roadmap/analysis/",
+    "dev-journal/",
+    "roadmap/pipeline-audit-trail/",
+    "roadmap/analysis/",
 )
 
 
-def _is_historical_record(rel: str) -> bool:
-    """A dated record whose accuracy outranks redaction (see R12)."""
-    return rel.startswith(_HISTORICAL_PREFIXES)
+def _is_historical_record(path: Path, root: Path) -> bool:
+    """A record listed unchanged, whose accuracy outranks redaction (see R12)."""
+    rel = path.relative_to(root).as_posix()
+    docs, _, inner = rel.partition("/")
+    listed = root / docs / HOME_PATH_RECORDS
+    if docs in SCAN_ROOTS_STATIC or not inner.startswith(_HISTORICAL_PREFIXES):
+        return False
+    if not listed.is_file():
+        return False
+    line = f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {rel}"
+    # Bytes: a damaged list matches nothing, so the record is refused.
+    return line.encode() in listed.read_bytes().splitlines()
 
 
 def _is_governance_prose(rel: str) -> bool:
@@ -523,6 +566,10 @@ def _load_config(script_dir: Path) -> dict:
         raise ValueError(f"{cfg_path}: 'tokens' must be a list")
     if not isinstance(data.get("never_migrate", []), list):
         raise ValueError(f"{cfg_path}: 'never_migrate' must be a list")
+    if os.environ.get(CONFIG_ENV):
+        # US-400 S5: an override adds tokens; it never drops the committed paths.
+        own = json.loads((script_dir / CONFIG_NAME).read_text(encoding="utf-8"))
+        data["never_migrate"] = [*data.get("never_migrate", []), *own["never_migrate"]]
     # F10 (S4): entries were only checked as a LIST, and the loops skipped anything
     # malformed with `if isinstance(nm, dict) and nm.get("path")` , so a string entry,
     # a typo'd key or an empty path was SILENTLY IGNORED. `tokens` fails closed on the
@@ -804,8 +851,11 @@ def check_file(path: Path, root: Path, cfg: dict, words, ngrams) -> tuple[list, 
             f"{rel}: references identity:slot personal-profile, which the resolver "
             "does not yet support (SPEC 9.4 is a CONTRACT, not current behaviour)"
         )
-    if _HOME_PATH_RE.search(text) and not _is_historical_record(rel):
-        refusals.append(f"{rel}: absolute home-directory path (a real login)")
+    if _HOME_PATH_RE.search(text):
+        if _is_historical_record(path, root):
+            flags.append(f"LISTED\t{rel}")
+        else:
+            refusals.append(f"{rel}: absolute home-directory path (a real login)")
     for cls in _denylist_hits(text, cfg["salt"], words, ngrams):
         refusals.append(f"{rel}: {cls}")
     if not prose:
@@ -849,9 +899,7 @@ def main(argv: list[str]) -> int:
         return _cmd_hash(argv[2], script_dir)
 
     root = Path(argv[1]).resolve() if len(argv) > 1 else Path.cwd()
-    docs_name = _resolve_docs_root_name(root)
-    scan_roots = [root / r for r in (*SCAN_ROOTS_STATIC, docs_name)]
-    kits = scan_roots[0]
+    kits = root / SCAN_ROOTS_STATIC[0]
     try:
         cfg = _load_config(script_dir)
         words, ngrams = _index(cfg["tokens"])
@@ -868,24 +916,10 @@ def main(argv: list[str]) -> int:
         )
         return 2
 
-    assets = []
-    for sr in scan_roots:
-        if not sr.is_dir():
-            continue
-        for p in sr.rglob("*"):
-            if not p.is_file():
-                continue
-            rel = p.relative_to(root).as_posix()
-            if any(seg in rel for seg in EXCLUDED_PREFIXES):
-                continue
-            if p.name in EXCLUDED_NAMES:
-                continue
-            assets.append(p)
-    if not assets:
-        print(
-            f"personal-data: 0 files under {kits} , NOTHING SCANNED (fail closed).",
-            file=sys.stderr,
-        )
+    try:
+        assets, n_left_out = _collect(root)
+    except (OSError, ValueError) as exc:
+        print(f"personal-data: {exc} , NOTHING SCANNED (fail closed).", file=sys.stderr)
         return 2
 
     refusals: list[str] = []
@@ -906,7 +940,8 @@ def main(argv: list[str]) -> int:
     # published software. Kept VISIBLE as a count , shipping a real person's name is a
     # publisher decision, not a defect , but never as N separate lines.
     attribution = [f for f in flags if f.startswith("ATTRIBUTION\t")]
-    flags = [f for f in flags if not f.startswith("ATTRIBUTION\t")]
+    listed = [f for f in flags if f.startswith("LISTED\t")]
+    flags = [f for f in flags if not f.startswith(("ATTRIBUTION\t", "LISTED\t"))]
 
     n_tok = len(words) + sum(len(s) for s in ngrams.values())
     if n_tok == 0:
@@ -924,6 +959,16 @@ def main(argv: list[str]) -> int:
             f"an individual (routine in published software; a publisher "
             f"decision, not a "
             f"defect , `grep -rl maintained_by kits/` to review)"
+        )
+    if listed:
+        print(
+            f"personal-data: {len(listed)} record(s) with a home path, listed in "
+            f"{HOME_PATH_RECORDS}"
+        )
+    if n_left_out:
+        print(
+            f"personal-data: {n_left_out} file(s) NOT READ: in a folder named "
+            f"{' or '.join(sorted(EXCLUDED_DIRS))}, or an OS artefact"
         )
     if refusals:
         print(f"personal-data: {len(refusals)} refusal(s) under {kits}:")
@@ -957,7 +1002,8 @@ def main(argv: list[str]) -> int:
             "run. Point PERSONAL_DATA_CONFIG at a seeded config to enable it."
         )
     print(
-        f"personal-data: {n_read} text asset(s) READ of {len(assets)} walked, against "
+        f"personal-data: {n_read} text asset(s) READ of {len(assets)} walked, in "
+        f"{', '.join(sorted({p.relative_to(root).parts[0] for p in assets}))}, against "
         f"{n_tok} configured token(s) + structural signals, 0 refusals, "
         f"{len(flags)} flag(s) , never a clean bill of health (open classes are not "
         f"semantically detectable; binary assets are not read)."

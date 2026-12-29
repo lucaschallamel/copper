@@ -156,6 +156,8 @@ VALID_ENUMS = {
     },
     "debt_impact": {"productivity", "maintainability", "scalability", "security"},
     "improvement_category": {"process", "tools", "team", "quality"},
+    # Optional: the kind of risk a card retires, whatever its prefix (Rule 04c).
+    "work_kind": {"defect", "security", "capability", "debt", "spike"},
     "action_type": {"mitigation", "response", "contingency"},
 }
 

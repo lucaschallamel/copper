@@ -36,6 +36,6 @@
     ]
   },
   "modules": [
-    "./running_version.mjs"
+    "./register.mjs"
   ]
 }

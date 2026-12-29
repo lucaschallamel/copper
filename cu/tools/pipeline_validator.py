@@ -12,12 +12,16 @@ Usage:
     python3 pipeline_validator.py status  <story_id>           [--root DIR]
     python3 pipeline_validator.py audit                        [--root DIR]
 
+The verbs init, complete, force and reopen write a record's stage fields; their
+code is in pipeline_state.py and their arguments in pipeline_args.py (US-400, ADR-058).
+
 Exit codes: 0 = pass, 1 = validation failure, 2 = runtime error
 Output: JSON to stdout
 """
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import io
 import json
@@ -28,6 +32,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +49,7 @@ from typing import Any
 DOCS_ROOT_ENV = "COPPER_DOCS_ROOT"
 DOCS_ROOT_CANDIDATES = ("docs-copper", "docs")
 DOCS_ROOT_MARKERS = ("roadmap", "dev-journal")
+TRAIL_SUBPATH = "roadmap/pipeline-audit-trail"
 
 
 def _docs_root_name(root: Path) -> str:
@@ -59,6 +65,15 @@ def _docs_root_name(root: Path) -> str:
             return str(candidate.relative_to(root))
         except ValueError:
             return str(candidate)
+    # A branch that adds a second folder must not choose which records are judged.
+    trails = [n for n in DOCS_ROOT_CANDIDATES if (root / n / TRAIL_SUBPATH).is_dir()]
+    if len(trails) > 1:
+        raise ValueError(
+            f"{' and '.join(trails)} each hold {TRAIL_SUBPATH}: remove one, or name"
+            f" the documentation root in {DOCS_ROOT_ENV}"
+        )
+    if trails:
+        return trails[0]
     for name in DOCS_ROOT_CANDIDATES:
         candidate = root / name
         if candidate.is_dir() and any(
@@ -192,6 +207,39 @@ STORY_FRONTMATTER_STATUSES = _load_story_statuses()
 # Required fields per completed stage
 COMPLETED_STAGE_REQUIRED_FIELDS = {"status", "completed_at", "evidence"}
 
+STAGE_ORDER = (
+    "S0_SELECT",
+    "S1_KICKOFF",
+    "S2_PLAN",
+    "S3_EXECUTE",
+    "S4_CODE_REVIEW",
+    "S5_ARCH_SEC_COMP_REVIEW",
+    "S6_TEST_QUALITY_VERIFY",
+    "S7_CRITICAL_REVIEW",
+    "S8_CAPTURE",
+    "S9_CLOSE",
+    "S10_MERGE",
+)
+DONE_STAGE_STATUSES = ("completed", "bypassed")
+NEVER_BYPASSED = ("S8_CAPTURE", "S9_CLOSE", "S10_MERGE")
+# The stages that must name the commit of their work (pipe.md, Commit Checkpoint Stages)
+CHECKPOINTS = ("S1_KICKOFF", "S3_EXECUTE", "S6_TEST_QUALITY_VERIFY", "S9_CLOSE")
+
+# US-400 D2: the audit re-runs a stage's checks on records started from this date.
+# Measured 2026-12-28: no record started since fails one; older ones do.
+AUDIT_RECHECK_SINCE = "2026-11-01"
+# Checks the audit cannot repeat: the story moves on, the branch is deleted, S5 judges
+# the checked-out commit, and the S10 commits may not be in this clone (or were squashed).
+POINT_IN_TIME_CHECKS = frozenset(
+    {
+        "branch_exists",
+        "story_in_progress",
+        "security_review",
+        "reviewed_commits",
+        "merge_approval",
+    }
+)
+
 # Per-stage evidence verification (from Phase 4.9)
 STAGE_EVIDENCE_RULES: dict[str, dict[str, Any]] = {
     "S0_SELECT": {
@@ -220,7 +268,7 @@ STAGE_EVIDENCE_RULES: dict[str, dict[str, Any]] = {
     },
     "S6_TEST_QUALITY_VERIFY": {
         "description": "Quality gates all pass; verified_claims non-empty",
-        "checks": ["evidence_has_pass_fail", "quality_gates_pass"],
+        "checks": ["evidence_has_pass_fail", "quality_gates_pass", "commit_holds_work"],
     },
     "S7_CRITICAL_REVIEW": {
         "description": "DoD verification with definitive status for every criterion",
@@ -247,7 +295,7 @@ STAGE_EVIDENCE_RULES: dict[str, dict[str, Any]] = {
     # semantics to yesterday's evidence is its own kind of drift.
     "S9_CLOSE": {
         "description": "Story still In Progress (Done comes at merge); close docs committed",
-        "checks": ["story_in_progress", "evidence_non_empty"],
+        "checks": ["story_in_progress", "evidence_non_empty", "commit_holds_work"],
     },
     # TD-173: `story_status_done` moved here from S9 rather than deleted. S10 is
     # marked completed AFTER the merge, which is exactly when Done becomes true.
@@ -322,12 +370,18 @@ STAGE_EVIDENCE_RULES: dict[str, dict[str, Any]] = {
 LEGACY_S5 = ("S5_ARCH_SEC_COMP", "S5_REVIEW_SECURITY")
 
 
+def _yaml_loader():
+    """PyYAML's safe loader in C, much faster, where PyYAML was built with it."""
+    import yaml
+
+    return getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
 def _yaml_safe_load(path: Path) -> dict | None:
     """Load YAML; main() has already exited 2 if PyYAML is missing (TD-226)."""
     import yaml
 
-    with open(path) as f:
-        return yaml.safe_load(f)
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_yaml_loader())
 
 
 def _find_yaml(root: Path, story_id: str) -> Path | None:
@@ -338,8 +392,10 @@ def _find_yaml(root: Path, story_id: str) -> Path | None:
 
 def _find_story(root: Path, story_id: str) -> Path | None:
     """Locate the story markdown file."""
-    pattern = f"{story_id}-*.md"
-    candidates = list((root / STORY_DIR).glob(pattern))
+    candidates = sorted((root / STORY_DIR).glob(f"{story_id}-*.md"))
+    if len(candidates) > 1:  # whichever came first would decide the verdict
+        names = ", ".join(c.name for c in candidates)
+        raise ValueError(f"more than one story card for {story_id}: {names}")
     return candidates[0] if candidates else None
 
 
@@ -369,31 +425,9 @@ def _parse_story_frontmatter(path: Path) -> dict[str, Any]:
 
 
 def _git_branch_exists(branch: str, root: Path) -> bool:
-    """Check if a git branch exists."""
-    try:
-        result = subprocess.run(
-            ["git", "branch", "--list", branch],
-            capture_output=True,
-            text=True,
-            cwd=root,
-        )
-        return bool(result.stdout.strip())
-    except Exception:
-        return False
-
-
-def _git_log_oneline(count: int, root: Path) -> list[str]:
-    """Get recent git log entries."""
-    try:
-        result = subprocess.run(
-            ["git", "log", "--oneline", f"-{count}"],
-            capture_output=True,
-            text=True,
-            cwd=root,
-        )
-        return result.stdout.strip().split("\n") if result.stdout.strip() else []
-    except Exception:
-        return []
+    """Whether the exact branch exists: `git branch --list` read an option or a pattern."""
+    ref = f"refs/heads/{branch}"
+    return _git_out(root, "show-ref", "--verify", "--quiet", ref)[0] == 0
 
 
 # ---------------------------------------------------------------------------
@@ -401,14 +435,21 @@ def _git_log_oneline(count: int, root: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
+NOT_CHECKED = "not_checked"
+
+
 @dataclass
 class CheckResult:
     """Single check result."""
 
     name: str
-    passed: bool
+    passed: bool | None  # None: the check did not run (US-400 AC9)
     message: str
     severity: str = "error"  # error | warning | info
+
+    @property
+    def state(self) -> str:
+        return {True: "pass", False: "fail"}.get(self.passed, NOT_CHECKED)
 
 
 @dataclass
@@ -424,14 +465,19 @@ class ValidationResult:
     warnings: list[str] = field(default_factory=list)
     details: dict[str, Any] = field(default_factory=dict)
 
-    def add(self, name: str, passed: bool, message: str, severity: str = "error"):
+    @property
+    def not_checked(self) -> list[str]:
+        return [f"{c.name}: {c.message}" for c in self.checks if c.passed is None]
+
+    def add(
+        self, name: str, passed: bool | None, message: str, severity: str = "error"
+    ):
         self.checks.append(CheckResult(name, passed, message, severity))
-        if not passed:
-            self.passed = False
-            if severity == "error":
-                self.errors.append(f"{name}: {message}")
-            elif severity == "warning":
-                self.warnings.append(f"{name}: {message}")
+        if passed is None:
+            self.warnings.append(f"{name}: {message}")
+        elif not passed:
+            self.passed = False  # whatever the severity, so the reason is an error
+            self.errors.append(f"{name}: {message}")
 
     def to_json(self) -> dict:
         return {
@@ -443,9 +489,11 @@ class ValidationResult:
             "warning_count": len(self.warnings),
             "errors": self.errors,
             "warnings": self.warnings,
+            "not_checked": self.not_checked,
             "checks": [
                 {
                     "name": c.name,
+                    "state": c.state,
                     "passed": c.passed,
                     "message": c.message,
                     "severity": c.severity,
@@ -486,7 +534,19 @@ def verify_stage(root: Path, story_id: str, stage: str) -> ValidationResult:
         )
         return result
     result.add("yaml_parseable", True, "OK")
+    return verify_record(root, story_id, stage, data, result)
 
+
+def verify_record(
+    root: Path,
+    story_id: str,
+    stage: str,
+    data: dict,
+    result: ValidationResult,
+    lasting_only: bool = False,
+) -> ValidationResult:
+    """Check one stage of a record in memory: `complete` judges the record it is about
+    to write, `audit` re-runs the lasting checks only (US-400)."""
     # Check stage exists
     stages = data.get("stages", {})
     if stage not in stages:
@@ -528,7 +588,11 @@ def verify_stage(root: Path, story_id: str, stage: str) -> ValidationResult:
                 result.add(f"has_{field_name}", True, f"OK: {field_name}")
 
     # Evidence checks
-    evidence = stage_data.get("evidence", [])
+    if _kept_evidence_moved(data, stage, stage_data):
+        text = "the evidence kept at the reopening changed: append below it"
+        result.add("evidence_appended", False, text)
+    attempt = _this_attempt(data, stage, stage_data)
+    evidence = attempt.get("evidence", [])
     if not evidence:
         result.add(
             "evidence_non_empty",
@@ -540,9 +604,17 @@ def verify_stage(root: Path, story_id: str, stage: str) -> ValidationResult:
         result.add("evidence_non_empty", True, f"{len(evidence)} evidence items")
 
     # Stage-specific checks
-    rules = STAGE_EVIDENCE_RULES.get(stage, {})
-    for check_name in rules.get("checks", []):
-        _run_stage_check(root, story_id, stage, data, stage_data, check_name, result)
+    rules = STAGE_EVIDENCE_RULES.get(stage)
+    if rules is None:
+        _not_checked(result, f"no checks are defined for {stage}", "stage_checks")
+        rules = {"checks": []}
+    for check_name in rules["checks"]:
+        if lasting_only and check_name in POINT_IN_TIME_CHECKS:
+            _not_checked(result, "true only at the time of the stage", check_name)
+            continue
+        # security_review compares the whole list with the commit, then slices it itself
+        given = stage_data if check_name == "security_review" else attempt
+        _run_stage_check(root, story_id, stage, data, given, check_name, result)
 
     # Cross-reference , BOTH arms, matching `audit_all` exactly.
     #
@@ -553,9 +625,11 @@ def verify_stage(root: Path, story_id: str, stage: str) -> ValidationResult:
     # stage rather than patching the one where it happened to surface, so no future
     # stage can disagree with the audit on story-status alignment.
     top_level = data.get("status", "")
-    if top_level in {"completed", "active"}:
+    if top_level in PIPELINE_TOP_LEVEL_STATUSES:
         story_path = _find_story(root, story_id)
-        if story_path:
+        if not story_path:
+            _not_checked(result, "story file not found", "crossref_story_status")
+        else:
             fm = _parse_story_frontmatter(story_path)
             fm_status = fm.get("status", "")
             if top_level == "completed" and fm_status != "Done":
@@ -564,11 +638,11 @@ def verify_stage(root: Path, story_id: str, stage: str) -> ValidationResult:
                     False,
                     f"Pipeline completed but story frontmatter is {fm_status!r} (expected 'Done')",
                 )
-            elif top_level == "active" and fm_status == "Done":
+            elif top_level != "completed" and fm_status == "Done":
                 result.add(
                     "crossref_active_vs_done",
                     False,
-                    "Pipeline active but story is already Done",
+                    f"Pipeline {top_level} but story is already Done",
                 )
             else:
                 result.add(
@@ -584,6 +658,42 @@ def verify_stage(root: Path, story_id: str, stage: str) -> ValidationResult:
 
 def _mapping(value: object) -> dict:
     return value if isinstance(value, dict) else {}
+
+
+def _last_reset(data: dict, stage: str) -> dict | None:
+    """What the latest reopen record keeps of a stage; None if it was never reopened."""
+    for record in reversed(data.get("reopens") or []):
+        for old in _mapping(record).get("reset") or []:
+            if _mapping(old).get("stage") == stage:
+                return old
+    return None
+
+
+def _kept_evidence(data: dict, stage: str) -> int | None:
+    """How many evidence items a stage held when it was last reopened; None if never."""
+    old = _last_reset(data, stage)
+    return None if old is None else int(old.get("evidence_items") or 0)
+
+
+def _kept_evidence_moved(data: dict, stage: str, stage_data: dict) -> bool:
+    """Whether the first items are no longer the ones the reopen record kept: a new
+    item put above them would leave an old one to be read as new."""
+    old = _last_reset(data, stage)
+    kept = _kept_evidence(data, stage)
+    if not kept:
+        return False
+    items = (stage_data.get("evidence") or [])[:kept]
+    digest = _load_beside("pipeline_stamp.py").evidence_digest(items)
+    return digest != old.get("evidence_digest")
+
+
+def _this_attempt(data: dict, stage: str, stage_data: dict) -> dict:
+    """The stage with only the evidence added since it was last reopened: a check must
+    not pass on what an earlier attempt proved."""
+    kept = _kept_evidence(data, stage)
+    if not kept:
+        return stage_data
+    return {**stage_data, "evidence": (stage_data.get("evidence") or [])[kept:]}
 
 
 def _per_stage(stages: dict, key: str) -> dict:
@@ -694,7 +804,7 @@ def show_status(root: Path, story_id: str) -> ValidationResult:
                 False,
                 f"Pipeline completed but story is {fm_status!r}, expected 'Done'",
             )
-        elif top_status == "active" and fm_status == "Done":
+        elif top_status != "completed" and fm_status == "Done":
             # TD-173: an ERROR here, matching `audit_all`. This condition used to be
             # a "warning" on this path and a hard error on the audit path , one rule
             # with two verdicts depending which entry point the caller came through,
@@ -702,7 +812,7 @@ def show_status(root: Path, story_id: str) -> ValidationResult:
             result.add(
                 "crossref_active_vs_done",
                 False,
-                "Pipeline active but story is already Done",
+                f"Pipeline {top_status} but story is already Done",
             )
         else:
             result.add(
@@ -719,14 +829,178 @@ def show_status(root: Path, story_id: str) -> ValidationResult:
     return result
 
 
+def _done_stages(data: dict) -> list[str]:
+    """The completed or bypassed stages, in pipeline order."""
+    stages = _mapping(data.get("stages"))
+    return [
+        k
+        for k in STAGE_ORDER
+        if _mapping(stages.get(k)).get("status") in DONE_STAGE_STATUSES
+    ]
+
+
+def _order_problems(story_id: str, data: dict) -> list[str]:
+    """`current_stage` follows the furthest done stage (TD-197, US-400 AC4)."""
+    if data.get("status") == "abandoned" or not data.get("stages"):
+        return []
+    done = _done_stages(data)
+    furthest = done[-1] if done else "none"
+    after = STAGE_ORDER.index(done[-1]) + 1 if done else 0
+    expected = STAGE_ORDER[min(after, len(STAGE_ORDER) - 1)]
+    if data.get("status") == "completed":
+        expected = STAGE_ORDER[-1]
+    current = data.get("current_stage")
+    if current == expected:
+        return []
+    return [
+        f"{story_id}: current_stage is {current!r}, expected {expected!r}"
+        f" (furthest done stage: {furthest})"
+    ]
+
+
+def _started(data: dict) -> str:
+    """The day a record started, else the day its S0 completed, else ""."""
+    s0 = _mapping(_mapping(data.get("stages")).get("S0_SELECT"))
+    for value in (data.get("initiated_at"), s0.get("completed_at")):
+        if _DATE.match(str(value or "")):
+            return str(value)[:10]
+    return ""
+
+
+def _recheck(root: Path, story_id: str, data: dict) -> tuple[int, Counter, list[str]]:
+    """Re-run the lasting checks of each done stage (US-400 AC4): whether the record
+    was re-checked, what was not checked, and the problems. An undated record is
+    re-checked, and so is one the verbs wrote whatever date it states: a date is no
+    way round."""
+    started = "" if data.get("state_writer") else _started(data)
+    if started and started < AUDIT_RECHECK_SINCE:
+        before = f"stage checks (record started before {AUDIT_RECHECK_SINCE})"
+        return 0, Counter({before: 1}), []
+    if not data.get("stages"):
+        return 1, Counter(), [f"{story_id}: the record has no stages"]
+    done = _done_stages(data)
+    problems = []
+    if data.get("status") == "completed":
+        wanted = STAGE_ORDER
+    else:
+        wanted = STAGE_ORDER[: STAGE_ORDER.index(done[-1])] if done else ()
+    if data.get("status") != "abandoned":
+        problems += [
+            f"{k} is not completed or bypassed" for k in wanted if k not in done
+        ]
+    unchecked: Counter[str] = Counter()
+    stages = _mapping(data.get("stages"))
+    for stage in done:
+        if stages[stage]["status"] == "bypassed":
+            if stage in NEVER_BYPASSED:
+                problems.append(f"{stage} is bypassed: S8 to S10 never are")
+            continue
+        result = ValidationResult(story_id=story_id, action="audit", stage=stage)
+        verify_record(root, story_id, stage, data, result, lasting_only=True)
+        unchecked.update(f"{stage} {c.name}" for c in result.checks if c.passed is None)
+        problems += [
+            f"{stage} {c.name}: {c.message}"
+            for c in result.checks
+            if c.passed is False and not c.name.startswith("crossref_")
+        ]
+    return 1, unchecked, problems
+
+
+def _load_beside(filename: str):
+    """A module beside this script, loaded by path: no folder joins the import path."""
+    path = Path(__file__).resolve().with_name(filename)
+    name = f"copper_{path.stem}"
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # @dataclass resolves its module by name
+    # The source itself, never a cached .pyc: the plugin hashes the source only.
+    exec(compile(path.read_bytes(), str(path), "exec"), module.__dict__)  # noqa: S102
+    return module
+
+
+def _repeated_key(path: Path) -> str:
+    """The first key a record gives twice, or "": YAML keeps the last without a word."""
+    import yaml
+
+    edits = _load_beside("pipeline_record_edit.py")
+    text = path.read_text(encoding="utf-8")
+    try:
+        edits.refuse_duplicates(yaml.compose(text, Loader=_yaml_loader()))
+    except edits.Refused as refusal:
+        return str(refusal)
+    return ""
+
+
+def _stamp_problems(story_id: str, data: dict) -> list[str]:
+    """Stage fields changed without the verbs (US-400 AC5)."""
+    stamps = _load_beside("pipeline_stamp.py")
+    found = stamps.problems(story_id, data, _done_stages(data))
+    return [f"{story_id}: {problem}" for problem in found]
+
+
+def _status_problems(root: Path, story_id: str, data: dict) -> list[str]:
+    """Statuses outside the vocabularies, or at odds with the story card's."""
+    errors = []
+    top = data.get("status", "")
+    if top not in PIPELINE_TOP_LEVEL_STATUSES:
+        errors.append(f"Invalid top-level status: {top!r}")
+    for stage, fields in (data.get("stages") or {}).items():
+        status = _mapping(fields).get("status", "")
+        if status and status not in STAGE_LEVEL_STATUSES:
+            errors.append(f"Invalid stage status: {stage}={status!r}")
+
+    story_path = _find_story(root, story_id)
+    if not story_path:
+        return [*errors, "Story file not found"]
+    card = _parse_story_frontmatter(story_path).get("status", "")
+    if card not in STORY_FRONTMATTER_STATUSES:
+        errors.append(f"Invalid story frontmatter status: {card!r}")
+    elif top == "completed" and card != "Done":
+        errors.append(f"Pipeline completed but story is {card!r}")
+    elif top != "completed" and card == "Done":
+        errors.append(f"Pipeline {top} but story is already Done")
+    return errors
+
+
+def _read_record(path: Path) -> tuple[dict, str]:
+    """The record, or why it is not one: a broken record is a failure, not a crash."""
+    import yaml
+
+    try:
+        data = _yaml_safe_load(path)
+    except (yaml.YAMLError, UnicodeDecodeError) as error:
+        return {}, f"Could not parse YAML: {' '.join(str(error).split())}"[:300]
+    if not data:
+        return {}, "Could not parse YAML"
+    if not isinstance(data, dict):
+        return {}, "The record is not a mapping"
+    if not isinstance(data.get("stages") or {}, dict):
+        return data, "stages is not a mapping"  # a legacy one is skipped
+    return data, ""
+
+
+def _audit_record(root: Path, path: Path, data: dict) -> tuple[int, Counter, list[str]]:
+    """Whether a record was re-checked, what was not checked, and its problems."""
+    story_id = path.stem
+    errors = _status_problems(root, story_id, data) + _order_problems(story_id, data)
+    rechecked, unchecked, problems = _recheck(root, story_id, data)
+    errors += problems + _stamp_problems(story_id, data)
+    repeated = _repeated_key(path)
+    if repeated and rechecked:
+        errors.append(f"{story_id}: {repeated}")
+    elif repeated:
+        unchecked["key given twice, last value read (older record)"] += 1
+    if "state_writer" not in data:
+        unchecked["write stamp (record begun without the verbs)"] += 1
+    return rechecked, unchecked, errors
+
+
 def audit_all(root: Path) -> dict[str, Any]:
     """Full consistency audit across all pipeline YAMLs."""
     pipeline_dir = root / PIPELINE_DIR
     if not pipeline_dir.exists():
-        return {
-            "passed": False,
-            "errors": [f"Pipeline directory not found: {PIPELINE_DIR}"],
-        }
+        errors = [f"Pipeline directory not found: {PIPELINE_DIR}"]
+        return {"passed": False, "failed_count": 0, "errors": errors}
 
     # TD-171 D5: glob EVERY record. The previous "US-*.yaml" glob left 35 of 187
     # records (BUG-/SEC-/SP-/TD- prefixes) permanently unaudited, and 4 stale
@@ -734,89 +1008,56 @@ def audit_all(root: Path) -> dict[str, Any]:
     # what it verified.
     yaml_files = sorted(pipeline_dir.glob("*.yaml"))
     if not yaml_files:
-        return {"passed": False, "errors": ["No pipeline YAML files found"]}
+        errors = ["No pipeline YAML files found"]
+        return {"passed": False, "failed_count": 0, "errors": errors}
 
-    total = len(yaml_files)
-    passed = 0
-    failed = 0
     legacy_skipped = 0
+    recheck_count = 0
+    not_checked: Counter[str] = Counter()
+    could_not_check: list[str] = []
     results: list[dict] = []
 
     for yf in yaml_files:
-        story_id = yf.stem
-        data = _yaml_safe_load(yf)
+        row: dict[str, Any] = {"story_id": yf.stem, "passed": None, "errors": []}
+        results.append(row)
+        try:
+            data, problem = _read_record(yf)
+            # TD-171 AC1: legacy quarantine , distinct outcome, never a pass or fail.
+            # str() coercion: a hand-tagged '1' (string) means the same as 1 (int),
+            # and '1' never legitimately means schema v2 , so coercing cannot
+            # smuggle a current record past the audit.
+            version = str(data.get("schema_version", "")).strip()
+            if version == str(LEGACY_SCHEMA_VERSION):
+                legacy_skipped += 1
+                row["legacy_skipped"] = True
+                continue
+            if problem:
+                row["errors"] = [problem]
+            else:
+                rechecked, unchecked, row["errors"] = _audit_record(root, yf, data)
+                recheck_count += rechecked
+                not_checked.update(unchecked)
+            row["passed"] = not row["errors"]
+        except Exception as error:  # one record must not hide the others
+            could_not_check.append(f"{yf.stem}: {error!r}"[:300])
+            row["errors"] = [f"could not check: {error!r}"[:300]]
 
-        if not data:
-            failed += 1
-            results.append(
-                {
-                    "story_id": story_id,
-                    "passed": False,
-                    "errors": ["Could not parse YAML"],
-                }
-            )
-            continue
-
-        # TD-171 AC1: legacy quarantine , distinct outcome, never a pass or fail.
-        # str() coercion: a hand-tagged '1' (string) means the same as 1 (int),
-        # and '1' never legitimately means schema v2 , so coercing cannot
-        # smuggle a current record past the audit.
-        if str(data.get("schema_version", "")).strip() == str(LEGACY_SCHEMA_VERSION):
-            legacy_skipped += 1
-            results.append(
-                {
-                    "story_id": story_id,
-                    "passed": None,
-                    "legacy_skipped": True,
-                    "errors": [],
-                }
-            )
-            continue
-
-        errors: list[str] = []
-
-        # Top-level status
-        top = data.get("status", "")
-        if top not in PIPELINE_TOP_LEVEL_STATUSES:
-            errors.append(f"Invalid top-level status: {top!r}")
-
-        # Stage statuses
-        stages = data.get("stages", {})
-        for sk, sv in stages.items():
-            if isinstance(sv, dict):
-                ss = sv.get("status", "")
-                if ss and ss not in STAGE_LEVEL_STATUSES:
-                    errors.append(f"Invalid stage status: {sk}={ss!r}")
-
-        # Cross-reference with story
-        story_path = _find_story(root, story_id)
-        if story_path:
-            fm = _parse_story_frontmatter(story_path)
-            fm_status = fm.get("status", "")
-            if fm_status not in STORY_FRONTMATTER_STATUSES:
-                errors.append(f"Invalid story frontmatter status: {fm_status!r}")
-            elif top == "completed" and fm_status != "Done":
-                errors.append(f"Pipeline completed but story is {fm_status!r}")
-            elif top == "active" and fm_status == "Done":
-                errors.append("Pipeline active but story is already Done")
-        else:
-            errors.append("Story file not found")
-
-        ok = len(errors) == 0
-        if ok:
-            passed += 1
-        else:
-            failed += 1
-
-        results.append({"story_id": story_id, "passed": ok, "errors": errors})
-
+    failed = sum(row["passed"] is False for row in results)
+    checked = len(results) - legacy_skipped - len(could_not_check)
+    if not checked and not could_not_check:  # nothing judged is no pass
+        could_not_check.append(f"{PIPELINE_DIR}: every record is legacy")
     return {
-        "passed": failed == 0,
-        "total": total,
-        "checked": total - legacy_skipped,
+        "passed": failed == 0 and not could_not_check,
+        "read_from": PIPELINE_DIR,
+        "total": len(results),
+        "checked": checked,
         "legacy_skipped": legacy_skipped,
-        "passed_count": passed,
+        "passed_count": sum(row["passed"] is True for row in results),
         "failed_count": failed,
+        "could_not_check": could_not_check,
+        "rechecked": recheck_count,
+        "recheck_since": AUDIT_RECHECK_SINCE,
+        "not_checked": dict(sorted(not_checked.items())),
         "results": results,
     }
 
@@ -840,7 +1081,7 @@ def _run_stage_check(
     if check_fn:
         check_fn(root, story_id, stage, yaml_data, stage_data, result)
     else:
-        result.add(check_name, True, "Check not yet implemented", "info")
+        result.add(check_name, False, f"{stage} names a check with no implementation")
 
 
 def _check_branch_exists(root, story_id, stage, yaml_data, stage_data, result):
@@ -912,10 +1153,127 @@ def _check_artifact_s2_exists(root, story_id, stage, yaml_data, stage_data, resu
         )
 
 
+_COMMIT = re.compile(r"[0-9a-f]{7,40}\b")
+
+
+def _stage_commit(root: Path, stage_data: object) -> str:
+    """The full SHA of the commit a stage records, or "" (none, or not found here)."""
+    named = _COMMIT.match(str(_mapping(stage_data).get("commit") or ""))
+    if not named:
+        return ""
+    ref = f"{named[0]}^{{commit}}"
+    code, out = _git_out(root, "rev-parse", "-q", "--verify", ref)
+    return out.strip() if code == 0 else ""
+
+
+def _earlier_commit(root: Path, data: dict, stage: str, commit: str) -> str:
+    """The nearest earlier stage's commit that is not `commit`: S2 is no commit
+    checkpoint, so its record often names the S3 commit."""
+    stages = _mapping(data.get("stages"))
+    for earlier in reversed(STAGE_ORDER[: STAGE_ORDER.index(stage)]):
+        found = _stage_commit(root, stages.get(earlier))
+        if found and found != commit:
+            return found
+    return ""
+
+
+def _work_left_out(root: Path, data: dict, stage: str, commit: str) -> tuple[str, str]:
+    """(problem, unknown): the earlier checkpoint whose commit is not in the history of
+    `commit`, and the completed one whose commit is not found here, so not compared. The
+    commit of another stage is optional and need not be work (TD-206's S5 is not)."""
+    stages = _mapping(data.get("stages"))
+    unknown = ""
+    for earlier in CHECKPOINTS[: CHECKPOINTS.index(stage)]:
+        fields = _mapping(stages.get(earlier))
+        found = _stage_commit(root, fields)
+        if not found and fields.get("status") == "completed":
+            text = f"{earlier} records no commit found here: after a rebase, reopen it"
+            unknown = unknown or text  # the earliest is the one to reopen
+        elif found and _git_out(root, "merge-base", "--is-ancestor", found, commit)[0]:
+            text = f"{commit[:12]} does not hold the {earlier} commit {found[:12]}"
+            return text, ""
+    return "", unknown
+
+
+def _no_commit(result: ValidationResult, stage: str, name: str) -> None:
+    text = f"{stage} records no commit found here (`complete` needs --commit <sha>)"
+    _not_checked(result, text, name)
+
+
+def _check_commit_holds_work(root, story_id, stage, yaml_data, stage_data, result):
+    """S6, S9: the commit holds the work of the stages before it. An equal commit is
+    allowed: a stage may change no file."""
+    commit = _stage_commit(root, stage_data)
+    if not commit:
+        _no_commit(result, stage, "commit_holds_work")
+        return
+    problem, unknown = _work_left_out(root, yaml_data, stage, commit)
+    if unknown:
+        _not_checked(result, unknown, "commit_holds_work")
+        return
+    if problem and not yaml_data.get("state_writer"):
+        # by hand, S6 could be run again after S9 (TD-206); `complete` refuses this too
+        text = f"{problem} (record begun without the verbs)"
+        _not_checked(result, text, "commit_holds_work")
+        return
+    text = problem or f"{commit[:12]} holds the commits of the stages before it"
+    result.add("commit_holds_work", not problem, text)
+
+
+def story_digest(text: str) -> str:
+    """A story's content without its white space, which a commit hook may change."""
+    return "sha256:" + hashlib.sha256(" ".join(text.split()).encode()).hexdigest()
+
+
+def _cards_in(root: Path, story_id: str, commit: str) -> list[str] | None:
+    """The paths of the story's cards in `commit`; None when git cannot say."""
+    folder = f"{STORY_DIR}/"
+    code, out = _git_out(root, "ls-tree", "-z", "--name-only", commit, "--", folder)
+    if code:
+        return None
+    start = f"{folder}{story_id}-"
+    return [p for p in out.split("\0") if p.startswith(start) and p.endswith(".md")]
+
+
+def _changed_since_s0(root: Path, yaml_data: dict, commit: str, card: str):
+    """Whether the card in `commit` differs from the one S0 recorded; None when S0
+    recorded none."""
+    s0 = _mapping(_mapping(yaml_data.get("stages")).get("S0_SELECT"))
+    if not s0.get("story_digest"):
+        return None
+    code, text = _git_out(root, "show", f"{commit}:./{card}")
+    return None if code else story_digest(text) != s0["story_digest"]
+
+
 def _check_story_changed(root, story_id, stage, yaml_data, stage_data, result):
-    result.add(
-        "story_changed", True, "Story changed check deferred to cu-pipe runtime", "info"
-    )
+    """S1: the story file changed in the S1 commit range (US-400 AC3)."""
+    commit = _stage_commit(root, stage_data)
+    if not commit:
+        _no_commit(result, stage, "story_changed")
+        return
+    cards = _cards_in(root, story_id, commit)
+    if cards is None:
+        _not_checked(result, f"git cannot list {commit[:12]}", "story_changed")
+        return
+    if len(cards) != 1:  # a deleted card is not a refined one; of two, which?
+        text = f"{commit[:12]} holds {len(cards)} story cards, expected 1"
+        result.add("story_changed", False, text)
+        return
+    changed = _changed_since_s0(root, yaml_data, commit, cards[0])
+    if changed is not None:  # S0 edits the story too, often in the S1 commit
+        message = "changed" if changed else "did not change"
+        text = f"story file {message} between S0 and {commit[:12]}"
+        result.add("story_changed", changed, text)
+        return
+    base = _earlier_commit(root, yaml_data, stage, commit) or f"{commit}^"
+    pathspec = f":(glob){STORY_DIR}/{story_id}-*.md"
+    code, out = _git_out(root, "diff", "--name-only", base, commit, "--", pathspec)
+    if code:
+        _not_checked(result, f"git cannot compare {base[:12]}", "story_changed")
+        return
+    span = f"{base[:12]}..{commit[:12]}"
+    message = "changed" if out.strip() else "did not change"
+    result.add("story_changed", bool(out.strip()), f"story file {message} in {span}")
 
 
 def _check_evidence_non_empty(root, story_id, stage, yaml_data, stage_data, result):
@@ -988,9 +1346,50 @@ def _check_evidence_has_pass_fail(root, story_id, stage, yaml_data, stage_data, 
 
 
 def _check_has_commits_since_s2(root, story_id, stage, yaml_data, stage_data, result):
-    result.add(
-        "has_commits_since_s2", True, "Commit check deferred to cu-pipe runtime", "info"
+    """S3: the branch's own commits between the S2 and S3 records (US-400 AC3). A merge
+    of the default branch brings in others' work, which is no work of this story."""
+    name = "has_commits_since_s2"
+    commit = _stage_commit(root, stage_data)
+    if not commit:
+        _no_commit(result, stage, name)
+        return
+    s1 = _stage_commit(root, _mapping(yaml_data.get("stages")).get("S1_KICKOFF"))
+    problem, unknown = _work_left_out(root, yaml_data, stage, commit)
+    if commit == s1:  # only S2, which has no commit of its own, may share it
+        problem = "S3 records the same commit as S1"
+    if problem:
+        result.add(name, False, problem)
+        return
+    base = _earlier_commit(root, yaml_data, stage, commit)
+    if not base:
+        if _earlier_commit(root, yaml_data, stage, ""):
+            result.add(
+                name, False, "S3 records the same commit as the stages before it"
+            )
+        else:
+            _not_checked(result, "no earlier stage records a commit found here", name)
+        return
+    # S2 has no commit of its own: its plan, like the record, is no S3 work
+    own = (
+        f"{story_id}.yaml",
+        f"artifacts/{story_id}-s1-*",
+        f"artifacts/{story_id}-s2-*",
     )
+    but_record = [":(top)", *(f":(exclude){PIPELINE_DIR}/{name}" for name in own)]
+    span = f"{base}..{commit}"
+    own_line = ("--first-parent", "--no-merges")
+    code, out = _git_out(
+        root, "rev-list", "--count", *own_line, span, "--", *but_record
+    )
+    if code:
+        _not_checked(result, f"git cannot count from {base[:12]}", name)
+        return
+    count = int(out)
+    if count and unknown:  # with no work at all, the failure below is certain
+        _not_checked(result, unknown, name)
+        return
+    message = f"{count} commit(s) beyond the record and the plan in {base[:12]}..{commit[:12]}"
+    result.add(name, count > 0, message)
 
 
 def _check_quality_gates_pass(root, story_id, stage, yaml_data, stage_data, result):
@@ -1011,9 +1410,7 @@ def _check_quality_gates_pass(root, story_id, stage, yaml_data, stage_data, resu
     """
     gates = yaml_data.get("quality_gates")
     if gates is None or gates == {} or gates == []:
-        result.add(
-            "quality_gates_pass", True, "No quality_gates field (legacy YAML)", "info"
-        )
+        _not_checked(result, "no quality_gates recorded", "quality_gates_pass")
         return
 
     # AC2/AC3: the mapping is the only supported shape (180/180 real records use
@@ -1067,43 +1464,58 @@ def _check_quality_gates_pass(root, story_id, stage, yaml_data, stage_data, resu
     )
 
 
+def _journal_paths(root: Path, text: str) -> list[str]:
+    """The dev-journal files a text names: all of it as one path, which may hold a
+    space, else each path in the sentence."""
+
+    def inside(name: str) -> bool:
+        path = Path(name)
+        within = path.is_relative_to(DEV_JOURNAL_DIR) and ".." not in path.parts
+        return within and name.endswith(".md")
+
+    whole = text.strip()
+    words = [w.strip("`'\"()[]<>,;:").rstrip(".") for w in text.split()]
+    named = [w for w in words if inside(w)]
+    # isfile answers False, not an error, on a name the system cannot hold
+    if inside(whole) and (not named or os.path.isfile(root / whole)):
+        return [whole]
+    return named
+
+
 def _check_dev_journal_exists(root, story_id, stage, yaml_data, stage_data, result):
-    closure = yaml_data.get("closure_checks", {})
-    dj_raw = closure.get("dev_journal", "")
-
-    # dev_journal can be a string path, or a dict with 'reason' containing the path
-    dj_path = ""
-    if isinstance(dj_raw, str):
-        dj_path = dj_raw
-    elif isinstance(dj_raw, dict):
-        reason = str(dj_raw.get("reason", ""))
-        if reason:
-            for token in reason.split():
-                if token.startswith("docs-copper/") and token.endswith(".md"):
-                    dj_path = token
-                    break
-
-    if not dj_path:
-        evidence = stage_data.get("evidence", [])
-        for e in evidence:
-            if "dev-journal" in str(e).lower() or "dev_journal" in str(e).lower():
-                dj_path = str(e)
-                break
-
-    if dj_path and (root / dj_path).exists():
-        result.add("dev_journal_exists", True, f"Dev-journal found: {dj_path}")
-    elif dj_path:
-        result.add(
-            "dev_journal_exists",
-            False,
-            f"Dev-journal path recorded but file not on disk: {dj_path}",
+    """Every journal the closure check names is on disk. The evidence counts only when
+    the closure check names none: it may cite an older one."""
+    noted = _mapping(yaml_data.get("closure_checks")).get("dev_journal", "")
+    if isinstance(noted, dict) and noted.get("reason"):
+        status = str(noted.get("status") or "").strip()
+        if status.lower() not in _load_quality_gate_vocabulary()["pass"]:
+            text = (
+                f"closure_checks.dev_journal has a reason, yet its status is {status!r}"
+            )
+            result.add("dev_journal_exists", False, text)
+            return
+    noted = str((noted.get("reason") if isinstance(noted, dict) else noted) or "")
+    named = _journal_paths(root, noted)
+    # A word that points at a journal, yet gave no path, must not go by in silence
+    pointers = [w for w in noted.split() if "dev-journal/" in w]
+    unread = len(pointers) > len(named) or (not named and ".md" in noted.lower())
+    if not named and not unread:
+        cited = (_journal_paths(root, str(e)) for e in stage_data.get("evidence") or [])
+        named = next(filter(None, cited), [])[:1]
+    missing = [p for p in named if not os.path.isfile(root / p)]
+    if unread:
+        message = (
+            "closure_checks.dev_journal names a file this check cannot read: give the"
+            f" plain path, {DEV_JOURNAL_DIR}/... .md"
         )
+    elif missing:
+        message = f"Dev-journal path recorded but file not on disk: {missing[0]}"
+    elif named:
+        message = f"Dev-journal found: {', '.join(named)}"
     else:
-        result.add(
-            "dev_journal_exists",
-            False,
-            "No dev-journal path found in closure_checks or evidence",
-        )
+        message = f"No {DEV_JOURNAL_DIR}/... .md path in closure_checks.dev_journal or evidence"
+    passed = bool(named) and not missing and not unread
+    result.add("dev_journal_exists", passed, message)
 
 
 def _check_story_status_done(root, story_id, stage, yaml_data, stage_data, result):
@@ -1125,9 +1537,28 @@ REVIEW_STAGES = ("S4_CODE_REVIEW", "S5_ARCH_SEC_COMP_REVIEW", "S7_CRITICAL_REVIE
 _SHA = re.compile(r"[0-9a-f]{40}")
 
 
+def _program(name: str, root: Path) -> str:
+    """The program's absolute path, never one the project holds: Windows looks in the
+    current folder first, and PATH may name a folder of the project."""
+    inside = root.resolve()
+    folders = [
+        folder
+        for folder in os.environ.get("PATH", os.defpath).split(os.pathsep)
+        if os.path.isabs(folder) and not Path(folder).resolve().is_relative_to(inside)
+    ]
+    found = shutil.which(name, path=os.pathsep.join(folders))
+    if not found or not os.path.isabs(found):
+        raise FileNotFoundError(f"no {name} on PATH outside the project")
+    return found
+
+
 def _git_out(root: Path, *args: str) -> tuple[int, str]:
     proc = subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
+        [_program("git", root), "-C", str(root), *args],
+        capture_output=True,
+        encoding="utf-8",  # not the system's: stories are UTF-8 on every platform
+        errors="replace",
+        check=False,
     )
     return proc.returncode, proc.stdout
 
@@ -1140,6 +1571,15 @@ def _recorded_reviews(yaml_data: dict) -> dict:
         for k in REVIEW_STAGES
         if _mapping(stages.get(k)).get("status") == "completed"
     }
+
+
+def _all_reviews_bypassed(yaml_data: dict) -> bool:
+    stages = _mapping(yaml_data.get("stages"))
+    on_record = {_mapping(b).get("stage") for b in yaml_data.get("bypasses") or []}
+    return all(
+        _mapping(stages.get(k)).get("status") == "bypassed" and k in on_record
+        for k in REVIEW_STAGES
+    )
 
 
 def _review_problems(root: Path, recorded: dict, head: str) -> list[str]:
@@ -1184,7 +1624,8 @@ def _unlisted_changes(
     root: Path, latest: str, head: str, stage_data: dict
 ) -> list[str]:
     """Problems with the S10 evidence's list of files changed after `latest`."""
-    code, out = _git_out(root, "diff", "--name-only", "-z", latest, head)
+    whole = ("--no-renames", "--ignore-submodules=none")  # a moved file is two paths
+    code, out = _git_out(root, "diff", "--name-only", "-z", *whole, latest, head)
     if code:
         return [f"cannot diff {latest[:12]}..{head}"]
     missing = sorted(
@@ -1201,10 +1642,10 @@ NOT_RECORDED = "not recorded:"
 def _not_checked(
     result: ValidationResult, message: str, check: str = "reviewed_commits"
 ) -> None:
-    """Rule 07 C5: unverified is listed as a warning, never counted as checked;
-    it does not fail the verify of a stage that predates the rule."""
-    result.add(check, True, f"not checked: {message}", "warning")
-    result.warnings.append(f"{check}: not checked: {message}")
+    """Rule 07 C5: unverified has its own state and is listed as a warning, never
+    counted as passed. It does not fail a `verify`; `complete` refuses it (US-400)."""
+    text = message if message.startswith("not checked") else f"not checked: {message}"
+    result.add(check, None, text, "warning")
 
 
 def _latest(root: Path, shas: list[str]) -> str:
@@ -1226,10 +1667,12 @@ def _check_reviewed_commits(root, story_id, stage, yaml_data, stage_data, result
     after the latest review. Provenance, not a binding: an unreviewed later commit
     still passes the ancestor test, which is why its files must be listed."""
     recorded = _recorded_reviews(yaml_data)
+    if not recorded and _all_reviews_bypassed(yaml_data):
+        message = "not applicable: S4, S5 and S7 were bypassed, each on record"
+        result.add("reviewed_commits", True, message, "info")
+        return
     if not any(recorded.values()):
-        _not_checked(
-            result, "no review stage records a reviewed_commit (before US-395)"
-        )
+        _not_checked(result, "no review stage records a reviewed_commit")
         return
     marked = [k for k, v in recorded.items() if str(v or "").startswith(NOT_RECORDED)]
     for k in marked:
@@ -1268,6 +1711,12 @@ def _is_iso_time(value: object) -> bool:
     return True
 
 
+NAME_THE_BRANCH = (
+    "`git remote set-head origin -a`, or without a remote"
+    " `git symbolic-ref refs/remotes/origin/HEAD refs/heads/<branch>`"
+)
+
+
 def _default_branch(root: Path) -> str:
     """The branch a merge lands on: the full ref origin/HEAD names, else
     `refs/heads/main`. Not HEAD:
@@ -1297,6 +1746,15 @@ def _s10_date(yaml_data: dict, stage_data: dict) -> str:
     return first[:10] if _DATE.match(first) else ""
 
 
+def _taken_by_a_merge(root: Path, head: str, branch: str) -> bool:
+    """Whether a merge commit on the branch's own line took `head` in. An older commit
+    of the pull request is contained too, but is not what was merged.
+    shortcut: the head of another merged branch passes, until US-402 proves the PR."""
+    line = ("--first-parent", "--merges", "--parents")
+    out = _git_out(root, "rev-list", *line, branch)[1]
+    return any(head in row.split()[2:] for row in out.splitlines())
+
+
 def _merge_approval_problems(root: Path, stage_data: dict) -> list[str]:
     approval = _mapping(stage_data.get("merge_approval"))
     problems = []
@@ -1315,15 +1773,16 @@ def _merge_approval_problems(root: Path, stage_data: dict) -> list[str]:
     else:
         branch = _default_branch(root)
         code = _git_out(root, "merge-base", "--is-ancestor", pr_head, branch)[0]
-        if code == 1:
+        if code == 1 or (not code and not _taken_by_a_merge(root, pr_head, branch)):
             problems.append(
                 f"pr_head {pr_head[:12]} is not in {branch} (not merged, or merged"
-                " by squash or rebase: the check needs a merge commit)"
+                " by squash or rebase: the check needs a merge commit) or is older"
+                " than the head that was merged"
             )
         elif code:
             problems.append(
                 f"pr_head {pr_head[:12]} or {branch} not found locally (fetch it;"
-                " without origin/HEAD run `git remote set-head origin -a`)"
+                f" without origin/HEAD run {NAME_THE_BRANCH})"
             )
     pr_url = str(stage_data.get("pr_url") or "")
     if not _PR_URL.fullmatch(pr_url):
@@ -1379,15 +1838,12 @@ def _check_security_review(root, story_id, stage, yaml_data, stage_data, result)
         result.add("security_review", False, mismatch)
         return
     try:
-        spec = importlib.util.spec_from_file_location("copper_security_review", path)
-        sr = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = sr  # @dataclass resolves its module by name
-        spec.loader.exec_module(sr)
+        sr = _load_beside(path.name)
         errors, warnings = sr.problems(
             root,
             PIPELINE_DIR,
-            _mapping(yaml_data),
-            _mapping(stage_data),
+            record,
+            _this_attempt(record, stage, _mapping(stage_data)),
             _security_audit_dir(),
             sr.Git(root, branch),
             story_id=story_id,
@@ -1398,6 +1854,9 @@ def _check_security_review(root, story_id, stage, yaml_data, stage_data, result)
     for error in errors:
         result.add("security_review", False, error)
     for warning in warnings:  # each says whether it is a skipped check or advice
+        if warning.startswith("not checked"):
+            _not_checked(result, warning, "security_review")
+            continue
         result.add("security_review", True, warning, "warning")
         result.warnings.append(f"security_review: {warning}")
     if not errors and not warnings:
@@ -1421,7 +1880,9 @@ BASELINE_TIMEOUT_S = 90
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["git", "-C", str(root), *args], capture_output=True, check=False
+        [_program("git", root), "-C", str(root), *args],
+        capture_output=True,
+        check=False,
     )
 
 
@@ -1496,12 +1957,12 @@ def _record_uncommitted(
         return type(value), value
 
     tip_stage = _mapping(_mapping(committed.get("stages")).get(stage))
-    if (flag(committed), tip_stage.get("evidence")) != (
-        flag(record),
-        stage_data.get("evidence"),
-    ):
+    # The reopen record too: it says where this attempt's evidence starts
+    at_head = flag(committed), tip_stage.get("evidence"), committed.get("reopens")
+    here = flag(record), stage_data.get("evidence"), record.get("reopens")
+    if at_head != here:
         return (
-            f"the record's security_sensitive flag or {stage} evidence differs from"
+            f"the record's security_sensitive flag, reopens or {stage} evidence differs from"
             " the copy committed at HEAD: commit the record, then verify"
         )
     return None
@@ -1510,8 +1971,7 @@ def _record_uncommitted(
 def _check_default_branch_gate(root: Path, story_id: str, result) -> None:
     if os.environ.get(BASELINE_ENV) == "1":
         note = f"default-branch gate not run: {BASELINE_ENV}=1 (the child run; set by a caller, it is not S5 evidence)"
-        result.add("security_review", True, note, "warning")
-        result.warnings.append(f"security_review: {note}")
+        _not_checked(result, note, "security_review")
         return
     base = _gate_base(root)
     resolved = _git(root, "rev-parse", "--verify", "-q", f"{base}^{{commit}}")
@@ -1525,12 +1985,18 @@ def _check_default_branch_gate(root: Path, story_id: str, result) -> None:
         return
     gate = f"{GATE_DIRS[0]}/pipeline_validator.py"
     commit = resolved.stdout.decode().strip()
-    if _git(root, "cat-file", "-e", f"{commit}:./{gate}").returncode != 0:
+    # From the tree, not the file: a blob missing here (a partial clone) is no absence
+    listed = _git(root, "ls-tree", "--name-only", commit, "--", gate)
+    if listed.returncode:
+        text = f"default-branch gate: git cannot list {base}"
+        result.add("security_review", False, text)
+        return
+    if not listed.stdout.strip():
         # An adopter: the gate is installed, not carried by its default branch.
         result.add(
             "security_review",
             True,
-            f"no default-branch gate to compare ({base} has no {gate})",
+            f"not applicable: no default-branch gate to compare ({base} has no {gate})",
             "info",
         )
         return
@@ -1564,13 +2030,17 @@ def _run_default_branch_gate(root, story_id, base, commit, gate, result) -> str 
         return f"could not run it: {error}"
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+    try:
+        report = _mapping(json.loads(proc.stdout))
+    except ValueError:
+        report = {}
     if proc.returncode == 0:
         result.add("security_review", True, f"default-branch gate ({commit}) passed")
+        for note in report.get("warnings") or []:  # an older gate has no other list
+            if "not checked" in str(note) and BASELINE_ENV not in str(note):
+                _not_checked(result, f"default-branch gate: {note}", "security_review")
         return None
-    try:
-        errors = json.loads(proc.stdout).get("errors") or []
-    except (ValueError, AttributeError):  # not JSON, or JSON that is not an object
-        errors = []
+    errors = report.get("errors") or []
     if proc.returncode == 1 and errors:
         return "; ".join(str(e) for e in errors)
     tail = (proc.stderr or proc.stdout).strip().splitlines()[-1:] or [""]
@@ -1590,6 +2060,7 @@ _CHECK_DISPATCH = {
     "evidence_non_empty": _check_evidence_non_empty,
     "evidence_has_pass_fail": _check_evidence_has_pass_fail,
     "has_commits_since_s2": _check_has_commits_since_s2,
+    "commit_holds_work": _check_commit_holds_work,
     "quality_gates_pass": _check_quality_gates_pass,
     "dev_journal_exists": _check_dev_journal_exists,
     "story_status_done": _check_story_status_done,
@@ -1602,6 +2073,20 @@ _CHECK_DISPATCH = {
 # ---------------------------------------------------------------------------
 # CLI entry point
 # ---------------------------------------------------------------------------
+
+
+WRITE_VERBS = ("init", "complete", "force", "reopen")
+ACTIONS = " | ".join(("verify", "status", "audit", *WRITE_VERBS))
+
+
+def _audit_exit(output: dict) -> int:
+    """0 passed, 1 a record failed, 2 something could not be checked."""
+    unread = output.get("could_not_check") or []
+    for line in unread:  # stderr, which the OpenCode plugin shows on exit 2
+        print(f"pipeline_validator: could not check {line}", file=sys.stderr)
+    if output.get("passed"):
+        return 0
+    return 2 if unread and not output["failed_count"] else 1
 
 
 def main():
@@ -1619,9 +2104,7 @@ def main():
 
     args = sys.argv[1:]
     if not args:
-        print(
-            json.dumps({"error": "No action specified. Use: verify | status | audit"})
-        )
+        print(json.dumps({"error": f"No action specified. Use: {ACTIONS}"}))
         sys.exit(2)
 
     action = args[0]
@@ -1640,7 +2123,14 @@ def main():
     if action == "audit":
         output = audit_all(root)
         print(json.dumps(output, indent=2))
-        sys.exit(0 if output.get("passed") else 1)
+        sys.exit(_audit_exit(output))
+
+    if action in WRITE_VERBS:  # US-400, ADR-058: the writer of stage fields
+        result = _load_beside("pipeline_state.py").run(
+            sys.modules[__name__], root, args
+        )
+        print(json.dumps(result.to_json(), indent=2))
+        sys.exit(0 if result.passed else 1)
 
     if action in ("verify", "status"):
         if len(args) < 2:
@@ -1669,11 +2159,7 @@ def main():
         print(json.dumps(result.to_json(), indent=2))
         sys.exit(0 if result.passed else 1)
 
-    print(
-        json.dumps(
-            {"error": f"Unknown action: {action!r}. Use: verify | status | audit"}
-        )
-    )
+    print(json.dumps({"error": f"Unknown action: {action!r}. Use: {ACTIONS}"}))
     sys.exit(2)
 
 

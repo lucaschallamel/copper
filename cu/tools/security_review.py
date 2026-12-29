@@ -62,6 +62,26 @@ _FILED = re.compile(r"filed:[A-Z]{2,4}-\d+")
 Problems = tuple[list[str], list[str]]
 
 
+def program(name: str, root: Path) -> str:
+    """The program's absolute path, never one the project holds: Windows looks in the
+    current folder first, and PATH may name a folder of the project. Also stated in
+    `pipeline_validator`, which must not trust this file, the one it guards."""
+    inside = root.resolve()
+    folders = [
+        folder
+        for folder in os.environ.get("PATH", os.defpath).split(os.pathsep)
+        if os.path.isabs(folder) and not Path(folder).resolve().is_relative_to(inside)
+    ]
+    found = shutil.which(name, path=os.pathsep.join(folders))
+    if not found or not os.path.isabs(found):
+        raise FileNotFoundError(f"no {name} on PATH outside the project")
+    return found
+
+
+# Every changed path: a rename as both its sides, a submodule whatever its settings.
+DIFF = ("diff", "--name-only", "-z", "--no-renames", "--ignore-submodules=none")
+
+
 @dataclass
 class Git:
     """The story's view of git: its branch against the default branch."""
@@ -72,7 +92,7 @@ class Git:
 
     def run(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["git", "-C", str(self.root), *args],
+            [program("git", self.root), "-C", str(self.root), *args],
             capture_output=True,
             text=True,
             # A non-UTF-8 path stays a checkable string; it may carry lone surrogates,
@@ -106,7 +126,7 @@ class Git:
         non-ASCII byte, a double quote or a backslash, and no glob matches (TD-210).
         """
         span = f"{self.base()}...{self.tip()}"
-        proc = self.run("diff", "--name-only", "-z", "--no-renames", span)
+        proc = self.run(*DIFF, span)
         if proc.returncode != 0:
             raise RuntimeError(
                 f"git diff {span} failed: cannot list the story's changed paths"
@@ -135,7 +155,8 @@ class Git:
         closed, as it already does on Windows (no `O_NOFOLLOW`).
         """
         proc = subprocess.run(
-            ["git", "-C", str(self.root), "show", f"{self.tip()}:./{rel}"],
+            [program("git", self.root), "-C", str(self.root)]
+            + ["show", f"{self.tip()}:./{rel}"],
             capture_output=True,
             check=False,
         )
@@ -151,7 +172,7 @@ class Git:
 
     def changed_since(self, ref: str) -> list[str]:
         """Paths changed from `ref` to the tip (`-z`, `--no-renames`, as `changed`)."""
-        proc = self.run("diff", "--name-only", "-z", "--no-renames", ref, self.tip())
+        proc = self.run(*DIFF, ref, self.tip())
         if proc.returncode != 0:
             raise RuntimeError(f"git diff {ref} {self.tip()} failed")
         return [p for p in proc.stdout.split("\0") if p]
@@ -331,8 +352,9 @@ def _committed(audit: Audit, value: str, path: Path) -> str | None:
 
 
 def _validate(root: Path, script: Path, path: Path) -> str | None:
-    node = shutil.which("node")
-    if node is None:
+    try:
+        node = program("node", root)
+    except FileNotFoundError:
         return f"node not found on PATH: cannot run {script.name} (install node)"
     if not script.is_file():
         return f"validator not found: {script}"

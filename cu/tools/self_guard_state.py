@@ -6,6 +6,7 @@ from `self_guard.py` at S5. Standard library only.
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -23,10 +24,24 @@ from self_guard_shell import CU_KEY  # noqa: E402
 GIT_TIMEOUT = 5  # seconds per git call; the hook entry allows 15
 
 
+def git_program() -> str | None:
+    """The full path of git. A bare name would let Windows take a `git.exe` that lies in
+    the repository (US-426 S5); an entry of PATH that is no full path is skipped too."""
+    name = "git.exe" if os.name == "nt" else "git"  # which() adds .exe from 3.12 only
+    for folder in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        found = os.path.isabs(folder) and shutil.which(os.path.join(folder, name))
+        if found:
+            return found
+    return None
+
+
 def run_git(args: list[str], cwd: str) -> str | None:
+    git = git_program()
+    if not git:
+        return None
     try:
         done = subprocess.run(
-            ["git", *args], cwd=cwd, capture_output=True, text=True, timeout=GIT_TIMEOUT
+            [git, *args], cwd=cwd, capture_output=True, text=True, timeout=GIT_TIMEOUT
         )
     except (OSError, subprocess.SubprocessError):
         return None
@@ -74,9 +89,10 @@ class Guard:
         if guard_install.MARKER in (read_text(stub) or ""):
             self.kind, self.hook, self.files = "own", stub, {stub, link}
         elif user is not None:
-            user = user.resolve()
-            saved = user.parent / guard_install.DELEGATE
-            self.kind, self.hook, self.files = "delegated", user, {stub, user, saved}
+            opened, user = user, user.resolve()  # a link: git opens it (US-426 S5)
+            saved = {p.parent / guard_install.DELEGATE for p in (opened, user)}
+            self.kind, self.hook = "delegated", user
+            self.files = {stub, opened, user} | saved
         else:
             return
         xdg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")

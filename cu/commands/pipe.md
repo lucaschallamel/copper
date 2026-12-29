@@ -82,13 +82,14 @@ flowchart LR
 /cu:pipe next [story-id]
 /cu:pipe complete [story-id]
 /cu:pipe force <stage> "<reason>" [story-id]
+/cu:pipe reopen <stage> "<reason>" [story-id]
 ```
 
 ---
 
 ## Phase 1: Parse Intent and Resolve Story
 
-1. Parse `$ARGUMENTS` into: `init` | `status` | `next` | `complete` | `force`
+1. Parse `$ARGUMENTS` into: `init` | `status` | `next` | `complete` | `force` | `reopen`
 2. Resolve story ID: (a) explicit in args, (b) branch pattern `feature/us-123-...`, (c) ask user
 3. Validate story file exists under `docs-copper/roadmap/backlog/`
 
@@ -107,6 +108,7 @@ flowchart LR
 
 ```yaml
 schema_version: 2
+state_writer: pipeline-validator
 story_id: US-123
 story_path: docs-copper/roadmap/backlog/US-123-slug.md
 feature_branch: ''
@@ -124,7 +126,7 @@ status_reason: ''
 initiated_at: '2026-05-07T00:00:00Z'
 completed_at: ''
 stages:
-  S0_SELECT: { status: completed, completed_at: '', evidence: [], commit: '' }
+  S0_SELECT: { status: pending, completed_at: '', reviewers: [], evidence: [], commit: '' }
   S1_KICKOFF: { status: pending, completed_at: '', reviewers: [], evidence: [], commit: '' }
   S2_PLAN: { status: pending, completed_at: '', reviewers: [], evidence: [], commit: '' }
   S3_EXECUTE: { status: pending, completed_at: '', reviewers: [], evidence: [], commit: '' }
@@ -162,6 +164,27 @@ pr_readiness:
 bypasses: []
 notes: ''
 ```
+
+`init` writes this record; never create it by hand.
+
+### Who Writes What (US-400, ADR-058)
+
+| Fields                                                                                                                                                                            | Written by                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Stage `status`, `completed_at`, `commit`, `attempts`, `stamp`, S0's `story_digest`; `current_stage`; top-level `status` and `completed_at`; `bypasses`; `reopens`; `state_writer` | the verbs `init`, `complete`, `force` and `reopen` |
+| Stage `evidence`, `reviewers`, `reviewed_commit`, the S10 fields; `closure_checks`; `quality_gates`; `verified_claims`; `pr_readiness`; `notes`                                   | the agent                                          |
+
+`reopen` also touches the second row: it clears each reopened stage's `reviewed_commit` and puts
+back to `pending` every `quality_gates.*.status` (from S6 or an earlier stage) and
+`closure_checks.*.status` (from S8 or an earlier stage).
+
+Never edit a field of the first row by hand. Each stage a verb writes carries a `stamp`, and the
+audit fails a stage that no longer matches it, a bypassed or reopened stage without its record, and
+an open stage that holds a status, time or commit. A verb refuses to build on such a record: undo
+the edit first. Never type a stage's `commit`: pass `--commit`, which checks it. The stamp catches
+an accidental hand edit; anyone can compute it, so it is not a defence against a deliberate one. The
+one exception is an abandoned story: no verb sets `abandoned`, so set the top-level `status` and
+`status_reason` by hand.
 
 ### YAML Formatting Convention
 
@@ -208,11 +231,14 @@ The pipeline uses **two separate status enums** that MUST NOT be conflated:
 | Value         | Meaning                                      | Used For           |
 | ------------- | -------------------------------------------- | ------------------ |
 | `pending`     | Stage not yet started                        | Initial state      |
-| `in_progress` | Stage currently being executed               | Active stage       |
+| `in_progress` | Stage currently being executed               | Older records only |
 | `completed`   | Stage finished with verified evidence        | Done stage         |
-| `blocked`     | Stage cannot proceed (dependency/decision)   | Hard gate hold     |
+| `blocked`     | Stage cannot proceed (dependency/decision)   | Older records only |
 | `bypassed`    | Stage skipped with recorded justification    | Soft gate skip     |
-| `abandoned`   | Stage abandoned (story dropped mid-pipeline) | Pipeline cancelled |
+| `abandoned`   | Stage abandoned (story dropped mid-pipeline) | Older records only |
+
+The verbs write only `pending`, `completed` and `bypassed`. The stage under way is the one
+`current_stage` names; a stage that waits stays `pending`, and its evidence says what it waits for.
 
 **3. Story Frontmatter Status** (in the Markdown story file under `docs-copper/roadmap/backlog/`):
 
@@ -221,14 +247,14 @@ both `pipeline_validator.py` and `user-story-validator.py` (TD-171 AC3):
 
 `Draft` | `Ready` | `In Progress` | `Done` | `Blocked` | `Cancelled`
 
-| Value         | Meaning                          | Pipeline Mapping                             |
-| ------------- | -------------------------------- | -------------------------------------------- |
-| `Draft`       | Story not yet groomed            | No pipeline record                           |
-| `Ready`       | Groomed, actionable, not started | No pipeline record (or parked pre-S1)        |
-| `In Progress` | Story being worked on            | Pipeline `active`, some stages `in_progress` |
-| `Done`        | Story fully delivered and merged | Pipeline `completed`                         |
-| `Blocked`     | Story cannot proceed             | Pipeline `active`, stage `blocked`           |
-| `Cancelled`   | Story dropped                    | Pipeline `abandoned` (if one exists)         |
+| Value         | Meaning                          | Pipeline Mapping                      |
+| ------------- | -------------------------------- | ------------------------------------- |
+| `Draft`       | Story not yet groomed            | No pipeline record                    |
+| `Ready`       | Groomed, actionable, not started | No pipeline record (or parked pre-S1) |
+| `In Progress` | Story being worked on            | Pipeline `active`                     |
+| `Done`        | Story fully delivered and merged | Pipeline `completed`                  |
+| `Blocked`     | Story cannot proceed             | Pipeline `active`, stage `pending`    |
+| `Cancelled`   | Story dropped                    | Pipeline `abandoned` (if one exists)  |
 
 **Cross-Reference Consistency Rule**: When the pipeline top-level status is `completed`, the story
 frontmatter status MUST be `Done`. When the story frontmatter is `Done`, the pipeline top-level
@@ -317,8 +343,8 @@ Before advancing any stage from S1 onward, answer these four mandatory questions
 
 ## Phase 4.5: Story Document Maintenance
 
-Pipeline commands (`init`, `complete`, `force`) are explicit permission to update the story document
-and Kanban board via `/cu:story-update` and `/cu:kanban`.
+Pipeline commands (`init`, `complete`, `force`, `reopen`) are explicit permission to update the
+story document and Kanban board via `/cu:story-update` and `/cu:kanban`.
 
 > [!danger] No new story without the user's formal approval
 >
@@ -386,24 +412,34 @@ PR, merged only on a second explicit approval (TD-205; for example PRs #266 and 
 For each checkpoint stage:
 
 1. Stage all changed files with `git add`
-2. If no files changed: record `commit: skipped (no changes)` in evidence
+2. If no files changed: skip step 3 and pass, in step 4, the commit that already holds the work
 3. Create commit: `git commit -m "docs(<story-id>): complete S<stage> : <summary>"`
-4. Record commit hash in pipeline YAML stage entry under `commit`
+4. Pass that commit to the verb: `complete <story-id> <stage> --commit <sha>`; without it, the verb
+   refuses these four stages. The commit must hold the commits of the checkpoints before it, and S3
+   may not name the S1 commit. After a rebase the recorded commits are no longer in the branch:
+   `reopen` the earliest checkpoint and complete the stages again. The verb also refuses, at these
+   stages, a commit the default branch already has, or any commit when it finds no default branch: a
+   repository without a remote names one with
+   `git symbolic-ref refs/remotes/origin/HEAD refs/heads/<branch>`. At S10, pass the story PR's
+   merge commit; at any other stage a commit is optional. The verb writes the record, so the record
+   change is committed with the next commit. After S9, commit it on its own before the S10 battery,
+   so the branch is clean when it is tested.
 
 ### Test tiers (TD-195)
 
 Run the cheapest check that can catch what the stage changed; the full battery is for the stages
 that assert merge-readiness.
 
-| Stage              | Tier                                                                                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| S0-S2, S8          | none required (state and documentation); run any guard the change touches                                                                              |
-| S3, S4, S5, S7, S9 | **fast tier**: `npm run ci:local:fast` (governance gates, plus pytest without `slow` and `battery_duplicate`, no coverage), plus the tests you changed |
-| S6, S10            | **full battery**: `npm run ci:local` on the exact commit, all green                                                                                    |
+| Stage              | Tier                                                                                                                                                                            |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S0-S2, S8          | none required (state and documentation); run any guard the change touches                                                                                                       |
+| S3, S4, S5, S7, S9 | **fast tier**: `npm run ci:local:fast` (governance gates, pytest without `slow` and `battery_duplicate`, no coverage, then every `time_limit` test), plus the tests you changed |
+| S6, S10            | **full battery**: `npm run ci:local` on the exact commit, all green                                                                                                             |
 
 A test marked `battery_duplicate` re-runs a battery gate verbatim, so the battery skips it and plain
 `pytest` still runs it; the comment above each marker names the gate. A test marked `slow` is
-skipped by the fast tier only, never by the battery.
+skipped by the fast tier only, never by the battery. A test marked `time_limit` measures its own
+speed: both tiers run it, `slow` or not, alone and without coverage.
 
 ### S10 Merge Readiness
 
@@ -461,11 +497,13 @@ fails when a field is missing, `at` is not an ISO 8601 date and time, `head` is 
 whose S10 completed before 2026-11-13, and legacy `schema_version: 1` records, are reported not
 checked (a warning, never counted as checked).
 
-The ancestry test assumes a merge commit, as the platform merge above makes. After a squash or
+`pr_head` must be the head a merge commit of the default branch took in: an older commit of the PR,
+approved before another was added, fails. The head of a different merged PR is not told apart
+(US-402). The test assumes a merge commit, as the platform merge above makes. After a squash or
 rebase merge, or in a clone without `origin/HEAD` whose default branch is not `main` (run
-`git remote set-head origin -a`), it fails although the PR merged. Then stop and tell the user;
-record the failure in the S10 evidence as unverified, never change `pr_head` to make it pass (Rule
-07 Control 1: an exit, not a workaround).
+`git remote set-head origin -a`; without a remote, the command in Commit Procedure), it fails
+although the PR merged. Then stop and tell the user; record the failure in the S10 evidence as
+unverified, never change `pr_head` to make it pass (Rule 07 Control 1: an exit, not a workaround).
 
 ### S10 Post-merge Close (TD-173, TD-202, TD-205)
 
@@ -506,12 +544,15 @@ At S4, S5 and S7, for every review profile, the review runs in two passes (US-39
 4. **The stage records** `reviewed_commit:` (the 40-character SHA the fresh reviewer read) and,
    under `reviewers:`, the reviewer, its inputs and `Verdict dictated: no`. A review stage that
    completed before this rule records `reviewed_commit: 'not recorded: <reason>'`, which the S10
-   check lists as not checked; never backfill a commit a reviewer did not read.
+   check lists as not checked; never backfill a commit a reviewer did not read. `complete` refuses a
+   review stage whose `reviewed_commit` is absent, is not a full SHA or is not in the history of
+   HEAD (US-400): S10 checks it again after the merge, when it is too late to review.
 
 When no fresh reviewer is possible (no subagent tool, the reviewer cannot start, the host's
 isolation is not measured, or the reviewer was given anything the exclusions list), the author
-reviews inline and the report and the stage evidence say `Not independent: <reason>`. A review that
-is not independent is never presented as if it were.
+reviews inline and the report and the stage evidence say `Not independent: <reason>`;
+`reviewed_commit` is then the commit the author read. A review that is not independent is never
+presented as if it were.
 
 ### Stop-and-Present Protocol
 
@@ -629,7 +670,26 @@ below). The other checks run the same way, by name: `cu-rules validate story [<s
 `epic [<epic-id>]`, `kanban`, `journal`, `journal-coverage`, `memory-bank`, `memory-consistency` and
 `adr` (BUG-428).
 
-**Three actions**:
+**The verbs that write** (US-400, ADR-058) run the same way as the three reading actions below. Each
+one checks first, writes nothing when it refuses, and answers with the same JSON and exit codes:
+
+```text
+init     <story-id> --profile <lightweight|standard|hardened> [--surface <code,docs,...>]
+complete <story-id> <stage> [--commit <sha>]
+force    <story-id> <stage> --reason '<why>' --risk '<risk accepted>' --approved-by '<who>'
+reopen   <story-id> <stage> --reason '<why>'
+```
+
+Put free text in single quotes, as shown: between double quotes a shell runs `$(...)` and backticks.
+Write an apostrophe inside the text as `'\''` (`--reason 'it'\''s a docs change'`).
+
+On Claude Code with the `cu` plugin, run them as `cu-rules pipeline <verb> ...`; `cu-rules validate`
+stays read-only: to let a session check records without a prompt, allow `Bash(cu-rules validate *)`,
+not `Bash(cu-rules *)`, which covers the writing verbs too. On OpenCode 2, pass the verb as the
+tool's `action`, with `profile`, `surface`, `commit`, `reason`, `risk` and `approved_by`. Elsewhere,
+run the script directly.
+
+**Three actions that read**:
 
 | Action   | Invocation                                                                | When Used                                                                                                                                                                                                                      |
 | -------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -639,14 +699,14 @@ below). The other checks run the same way, by name: `cu-rules validate story [<s
 
 ### Verification Procedure
 
-Before recording any stage as `completed`, cu-pipe MUST:
+A stage is recorded `completed` only by the `complete` verb, which runs the stage's checks on the
+record it is about to write. cu-pipe MUST:
 
-1. **Invoke**: Call `pipeline-validator` with `action="verify"`, passing the story ID and current
-   stage key
+1. **Invoke**: run `complete <story-id> <stage>` (`verify` runs the same checks and writes nothing)
 2. **Inspect**: Review the JSON output - specifically `passed`, `errors`, and `warnings`
 3. **Decide**:
 
-   - If `passed == true`: mark stage `completed`, record `completed_at`
+   - If `passed == true`: the stage is recorded; `details.current_stage` names the next one
    - If `passed == false` and `errors` is non-empty: REJECT stage completion, report to user:
 
      ```
@@ -662,21 +722,40 @@ Before recording any stage as `completed`, cu-pipe MUST:
 4. **No bypass**: Evidence verification failures cannot be bypassed with `force`, with one
    exception: the S5 evidence-rule contradiction under Security review below
 
+**A check that did not run** has the state `not_checked`, is listed under `not_checked`, and is
+never a pass. `verify` and `audit` report it without failing; `complete` refuses it. S1 and S3 need
+`--commit` for this reason. `audit` checks `current_stage` against the stages on every record. It
+re-runs the checks that stay true after the merge on records started on or after 2026-11-01, without
+a start date or written by the verbs, and counts everything else as `not_checked`. On a record begun
+without the verbs, correct a wrong `current_stage` by hand: that field only. An audit that judged no
+record does not pass.
+
+**No verdict, exit 2**: two cards for one story, or a pipeline audit trail under both `docs-copper/`
+and `docs/` (remove one, or name the root in `COPPER_DOCS_ROOT`; the audit output says which folder
+it read in `read_from`). The checks run `git` and `node` only from absolute `PATH` folders outside
+the project.
+
+**A reopened stage** is judged only on the evidence added since its last reopening. The older items
+stay first and unchanged; `verify` and `complete` refuse otherwise.
+
 ### Per-Stage Verification Rules (Implemented in pipeline_validator.py)
 
-| Stage | Checks Performed by `pipeline-validator verify`                                                                                                                        |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| S0    | Feature branch exists; YAML state file parseable; story status is In Progress                                                                                          |
-| S1    | Kickoff artefact file exists; story file changed since S0; evidence non-empty                                                                                          |
-| S2    | Plan artefact file exists; evidence non-empty                                                                                                                          |
-| S3    | Evidence non-empty; commits exist since S2                                                                                                                             |
-| S4    | Evidence contains PASS/FAIL status indicator                                                                                                                           |
-| S5    | Evidence contains PASS/FAIL status indicator; `security_review` (US-393): the redacted summary, digest and coverage ledger, or the trust-boundary line                 |
-| S6    | Evidence contains PASS/FAIL; `quality_gates` all pass                                                                                                                  |
-| S7    | Evidence contains PASS/FAIL/SKIP/WARN status indicator                                                                                                                 |
-| S8    | Dev-journal file exists on disk (extracted from `closure_checks.dev_journal`); evidence non-empty                                                                      |
-| S9    | Story frontmatter status is `In Progress` (TD-173 , `Done` is asserted at S10); evidence non-empty                                                                     |
-| S10   | Evidence; story Done; reviewed commits; `merge_approval` (quote, ISO `at`, `head` = `pr_head`, in the default branch) and `pr_url` form; recorded, not proven (US-399) |
+| Stage | Checks Performed by `pipeline-validator verify`                                                                                                                                                                                                 |
+| ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S0    | Feature branch exists; YAML state file parseable; story status is In Progress                                                                                                                                                                   |
+| S1    | Kickoff artefact file exists; story file changed since S0 completed (its own edits do not count); evidence non-empty                                                                                                                            |
+| S2    | Plan artefact file exists; evidence non-empty                                                                                                                                                                                                   |
+| S3    | Evidence non-empty; the branch's own commits exist since S2 (its first-parent line, merges left out), with more in them than the pipeline record and the S1 and S2 artefacts; the commit holds the S1 commit and is not the same one            |
+| S4    | Evidence contains PASS/FAIL status indicator; `complete` also needs `reviewed_commit` (S4, S5, S7)                                                                                                                                              |
+| S5    | Evidence contains PASS/FAIL status indicator; `security_review` (US-393): the redacted summary, digest and coverage ledger, or the trust-boundary line                                                                                          |
+| S6    | Evidence contains PASS/FAIL; `quality_gates` all pass; the commit holds the S1 and S3 commits                                                                                                                                                   |
+| S7    | Evidence contains PASS/FAIL/SKIP/WARN status indicator                                                                                                                                                                                          |
+| S8    | Every dev-journal file `closure_checks.dev_journal` names is on disk (give the plain path; the evidence is read only when it names none), and the check's status is a pass when it has a reason; evidence non-empty                             |
+| S9    | Story frontmatter status is `In Progress` (TD-173 , `Done` is asserted at S10); evidence non-empty; the commit holds the S1, S3 and S6 commits                                                                                                  |
+| S10   | Evidence; story Done; reviewed commits (not applicable when S4, S5 and S7 were all bypassed on record); `merge_approval` (quote, ISO `at`, `head` = `pr_head`, merged into the default branch) and `pr_url` form; recorded, not proven (US-399) |
+
+Work that reached the branch only through a merged side branch does not count at S3: commit on the
+branch itself, or, with the user's approval, `force` S3.
 
 ### S8-Specific Hardening
 
@@ -781,6 +860,10 @@ findings table with a `Source` column (`fresh`, `audit`, `author`). Critical and
 fixed before the merge (S5 stays FAIL until then); Medium and Low findings may be filed as a story,
 and the summary names it.
 
+**A reopened S5** needs a new audit, or a new boundary line: the evidence of the attempt before is
+kept but not read. Give the new audit's files their own names under the same prefix, for example
+`<story-id>-s5-audit2-findings-summary.json`, so the first ones stay.
+
 **A story that is not security-sensitive** states in its S5 evidence
 `no trust boundary touched: <reason>`. When its diff (the default branch against the record's
 `feature_branch`, renames counted on both sides; an empty diff is an error) touches a path in the
@@ -855,16 +938,14 @@ Record user decision in pipeline YAML evidence before advancing.
 
 1. Resolve the story
 2. Call `pipeline-validator(action="audit")` to check overall pipeline health
-3. Ensure pipeline directory exists
-4. Create feature branch: `feature/<story-id>-<slug>` (skip if already on matching branch)
-5. Create YAML state file on the feature branch
-6. Record branch name in YAML
-7. Mark S0 completed, set current_stage to S1
-8. Call `pipeline-validator(action="verify", story_id, stage="S0_SELECT")` to confirm S0 evidence
-9. Delegate to `/cu:story-update`: insert S0 progress entry, set status In Progress, update
+3. Create feature branch: `feature/<story-id>-<slug>` (skip if already on matching branch)
+4. Run `init <story-id> --profile <p> --surface <a,b>`: it writes the record with S0 open and the
+   branch name in it, and refuses an existing record or the default branch
+5. Delegate to `/cu:story-update`: insert S0 progress entry, set status In Progress, update
    last_modified
-10. Delegate to `/cu:kanban`: move card TODO -> DOING
-11. Present S0 evidence (acknowledgement mode per Phase 4.8)
+6. Delegate to `/cu:kanban`: move card TODO -> DOING
+7. Write the S0 evidence, then run `complete <story-id> S0_SELECT`
+8. Present S0 evidence (acknowledgement mode per Phase 4.8)
 
 ### `status [story-id]`
 
@@ -883,39 +964,68 @@ Record user decision in pipeline YAML evidence before advancing.
 
 1. Resolve the story, read YAML state file
 2. Treat as **advance and complete the current stage**
-3. **Call `pipeline-validator(action="verify", story_id, stage)` for the current stage**. If
-   `passed == false`, REJECT stage completion immediately and present the `errors` array to the
-   user. Do not proceed to step 4.
-4. **Stage-specific delegation and verification**:
+3. **Stage-specific delegation and verification**:
 
-| Stage | Action                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| S1    | Delegate to `/cu:story-kickoff`. **Story update gate (AC14)**: verify story file has changed since S0 (`git diff` on story file); if unchanged, REJECT S1 and require challenge findings to be applied. Verify challenge log has >= profile minimum entries. Write artifact to `pipeline-audit-trail/artifacts/<story-id>-s1-kickoff.md`. Delegate to `/cu:story-update` for progress entry.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| S2    | Agent produces implementation plan inline (no delegation needed). Verify: at least one alternative considered, "what could go wrong" section present. Write artifact to `pipeline-audit-trail/artifacts/<story-id>-s2-plan.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| S3    | Agent produces deliverables inline. Self-review against each AC. Record deviation log if execution diverged from plan.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| S4    | Delegate to `/cu:quality-review` as a fresh-context review (fresh reviewer, then author). Collect structured output. Apply hard gate protocol (Phase 4.7).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| S5    | Delegate to `/cu:arch-review` as a fresh-context review (fresh reviewer, then author). For a security-sensitive story, also run the full audit (S5 Formal Review Protocol). Collect findings table + risk register. Apply hard gate protocol (Phase 4.7) AND formal review protocol.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| S6    | Delegate to `/cu:qa-gate`. Collect verified_claims. Apply hard gate protocol (Phase 4.7). Block on any non-zero exit code.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| S7    | Delegate to `/cu:dod-verify` as a fresh-context review: each AC clause cited at its `path:line`. Collect PASS/FAIL/SKIP/WARN per criterion. Apply hard gate protocol (Phase 4.7).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| S8    | **INVOKE** `/cu:dev-journal`, then `/cu:memory-update`, then `/cu:readme-update` (in that order , do NOT hand-author equivalents; see S8-Specific Hardening anti-shortcut rule). Verify file artefacts exist on disk. Apply user hold protocol (Phase 4.8).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| S9    | Delegate to `/cu:story-update` (progress entry; status stays In Progress) and `/cu:readme-update`. Commit all close docs. Verify: close docs committed. The status/board flip to Done/DONE happens POST-MERGE (TD-173) , setting it here is unsatisfiable against the audit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| S10   | **Re-run the full quality battery on current HEAD (S10 Merge Readiness, MANDATORY) , all green before push.** Then **push** branch to origin (requires user confirmation). Delegate to `/cu:mr-create`, present merge readiness summary, **stop and ask user to confirm merge**. After user confirms: merge it, then close by PR, per **S10 Post-merge Close**, never on `main`: `status: Done`, delegate to `/cu:kanban` (DOING -> DONE), set top-level `status: completed`, `completed_at`. **Atomically** , the audit refuses a `completed` pipeline over a story that is not `Done`, and refuses a `Done` story over an `active` pipeline, so the three must move together (TD-173). In the same commit, update the parent epic's stated counters (and its status, if this was its last open child): `epic-validator.py` recounts them from the children and fails the battery otherwise (TD-202). |
+| Stage | Action                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S1    | Delegate to `/cu:story-kickoff`. **Story update gate (AC14)**: verify story file has changed since S0 (`git diff` on story file); if unchanged, REJECT S1 and require challenge findings to be applied. Verify challenge log has >= profile minimum entries. Write artifact to `pipeline-audit-trail/artifacts/<story-id>-s1-kickoff.md`. Delegate to `/cu:story-update` for progress entry.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| S2    | Agent produces implementation plan inline (no delegation needed). Verify: at least one alternative considered, "what could go wrong" section present. Write artifact to `pipeline-audit-trail/artifacts/<story-id>-s2-plan.md`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| S3    | Agent produces deliverables inline. Self-review against each AC. Record deviation log if execution diverged from plan.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| S4    | Delegate to `/cu:quality-review` as a fresh-context review (fresh reviewer, then author). Collect structured output. Apply hard gate protocol (Phase 4.7).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| S5    | Delegate to `/cu:arch-review` as a fresh-context review (fresh reviewer, then author). For a security-sensitive story, also run the full audit (S5 Formal Review Protocol). Collect findings table + risk register. Apply hard gate protocol (Phase 4.7) AND formal review protocol.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| S6    | Delegate to `/cu:qa-gate`. Collect verified_claims. Apply hard gate protocol (Phase 4.7). Block on any non-zero exit code.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| S7    | Delegate to `/cu:dod-verify` as a fresh-context review: each AC clause cited at its `path:line`. Collect PASS/FAIL/SKIP/WARN per criterion. Apply hard gate protocol (Phase 4.7).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| S8    | **INVOKE** `/cu:dev-journal`, then `/cu:memory-update`, then `/cu:readme-update` (in that order , do NOT hand-author equivalents; see S8-Specific Hardening anti-shortcut rule). Verify file artefacts exist on disk. Apply user hold protocol (Phase 4.8).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| S9    | Delegate to `/cu:story-update` (progress entry; status stays In Progress) and `/cu:readme-update`. Commit all close docs. Verify: close docs committed. The status/board flip to Done/DONE happens POST-MERGE (TD-173) , setting it here is unsatisfiable against the audit.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| S10   | **Re-run the full quality battery on current HEAD (S10 Merge Readiness, MANDATORY) , all green before push.** Then **push** branch to origin (requires user confirmation). Delegate to `/cu:mr-create`, present merge readiness summary, **stop and ask user to confirm merge**. After user confirms: merge it, then close by PR, per **S10 Post-merge Close**, never on `main`: `status: Done`, delegate to `/cu:kanban` (DOING -> DONE), run `complete <story-id> S10_MERGE --commit <merge commit>`. **Atomically** , the audit refuses a `completed` pipeline over a story that is not `Done`, and refuses a `Done` story over an `active` pipeline, so the three must move together (TD-173). In the same commit, update the parent epic's stated counters (and its status, if this was its last open child): `epic-validator.py` recounts them from the children and fails the battery otherwise (TD-202). |
 
+4. Write the reviewers and the evidence in the stage's entry
 5. For checkpoint stages (S1, S3, S6, S9): execute commit procedure (Phase 4.6)
-6. Record timestamp, reviewers, evidence
+6. **Run `complete <story-id> <stage> [--commit <sha>]`** (a checkpoint stage needs the commit). It
+   runs the stage's checks, sets the time from the clock and moves `current_stage`. If
+   `passed == false`, nothing was written: present the `errors` array to the user and stop
 7. Apply stage-end evidence presentation (Phase 4.8)
-8. Move current_stage to next pending
-9. If S10 complete: set top-level status to `completed`, populate `completed_at`
+
+`complete <story-id> S10_MERGE` also sets the top-level `status: completed` and `completed_at`. Run
+it on the close branch once the story is `Done`, before the close commit, so that all of it moves in
+that one commit (S10 Post-merge Close).
 
 ### `force <stage> "<reason>" [story-id]`
 
 1. Resolve the story
-2. Validate stage exists, require non-empty reason, risk_accepted, approved_by
-3. Refuse bypasses for S8, S9, and S10
-4. Append bypass entry, mark stage as `bypassed`
-5. Advance current_stage
-6. Delegate to `/cu:story-update` for progress entry noting bypass
-7. Delegate to `/cu:kanban` if abandoned (DOING -> CARPARK)
+2. Ask the user for the accepted risk and who approves; never supply either yourself
+3. Run `force <story-id> <stage> --reason '<why>' --risk '<risk>' --approved-by '<who>'`. It accepts
+   the next open stage only, refuses S8, S9 and S10, writes the bypass record and moves
+   `current_stage`
+4. Delegate to `/cu:story-update` for progress entry noting bypass
+5. Delegate to `/cu:kanban` if abandoned (DOING -> CARPARK)
+
+### `reopen <stage> "<reason>" [story-id]`
+
+1. Resolve the story; the user decides to reopen
+2. Run `reopen <story-id> <stage> --reason '<why>'`. The stage and every later one go back to
+   `pending` (one still open only when it holds new evidence or a `reviewed_commit`); their evidence
+   stays, and the reopen record keeps their old times, commits and `reviewed_commit`, which is
+   cleared: the next review names the commit it read. Reopening S6 or an earlier stage puts every
+   quality gate back to `pending`, and S8 or an earlier stage every closure check: S8 passes once
+   `dev_journal` is a pass again or, when it names no file, once new evidence cites the journal. A
+   gate or closure check written as plain text that is not a status word is refused first, so that
+   its text is not lost. A completed pipeline cannot be reopened: open a new story
+3. Redo the stage and append its new evidence below the old. `complete` refuses the reopened stages
+   until each has some, and judges each on the new evidence only
+
+### Resume
+
+A new session continues a pipeline from its record, not from memory:
+
+1. Check out the record's `feature_branch`
+2. Run `status <story-id>`, then `audit`. If the audit fails on this record, stop and show the user
+   its errors: never repair a stage field by hand
+3. Read the artefacts of the completed stages and the evidence of the current one
+4. Tell the user the current stage and what it still needs, then continue with `next`
+
+A record written before the verbs existed has no `state_writer`. It continues through the verbs as
+it is: its older stages have no stamp, which the audit reports as `not_checked`.
 
 ---
 

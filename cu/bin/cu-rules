@@ -179,11 +179,21 @@ if [ "$1" = self-guard ]; then
   printf '%s\n' "$msg yourself, in your own terminal." >&2  # AC3, verbatim (S7)
   exit 2
 fi
-if [ "$1" = validate ]; then
+if [ "$1" = guard-state ]; then
+  script="$here/../tools/guard_state.py"
+  run_isolated
+  exit $?
+fi
+if [ "$1" = validate ] || [ "$1" = pipeline ]; then
+  mode=$1
   shift
   usage() {
     echo "usage: cu-rules validate verify <story> <stage> | status <story> | audit |" \
       "story [<story>] | epic [<epic>] | kanban | journal | journal-coverage | memory-bank | memory-consistency | adr" >&2
+    echo "usage: cu-rules pipeline init <story> --profile <p> [--surface <a,b>] |" \
+      "complete <story> <stage> [--commit <sha>] | force <story> <stage>" \
+      "--reason <r> --risk <r> --approved-by <who> |" \
+      "reopen <story> <stage> --reason <r>" >&2
     exit 2
   }
   matches() {  # one line only: grep -x would accept any line of several
@@ -191,13 +201,20 @@ if [ "$1" = validate ]; then
 '*) return 1 ;; esac
     printf '%s\n' "$1" | grep -Eqx "$2"
   }
-  case "$#:$1" in
-    3:verify | 2:status | 1:audit | [12]:story | [12]:epic) ;;
-    1:kanban | 1:journal | 1:journal-coverage | 1:memory-bank | 1:memory-consistency | 1:adr) ;;
+  case "$mode:$#:$1" in
+    validate:3:verify | validate:2:status | validate:1:audit) ;;
+    validate:[12]:story | validate:[12]:epic) ;;
+    validate:1:kanban | validate:1:journal | validate:1:journal-coverage | validate:1:memory-bank | validate:1:memory-consistency | validate:1:adr) ;;
+    pipeline:1:*) usage ;;
+    pipeline:*:init | pipeline:*:complete | pipeline:*:force | pipeline:*:reopen) ;;
     *) usage ;;
   esac
   if [ "$#" -ge 2 ]; then matches "$2" '[A-Z]{2,4}-[0-9]{1,4}[a-z]?' || usage; fi
-  if [ "$#" -eq 3 ]; then matches "$3" 'S([0-9]|10)_[A-Z_]{2,40}' || usage; fi
+  if [ "$1" = verify ]; then
+    matches "$3" 'S([0-9]|10)_[A-Z_]{2,40}' || usage
+  fi
+  # the root is the current folder; the script checks a verb's other arguments
+  for word in "$@"; do case "$word" in --root*) usage ;; esac; done
   if [ "$1" = epic ] && [ "$#" -eq 2 ]; then
     case "$2" in EP-*) ;; *) usage ;; esac
   fi
@@ -221,7 +238,7 @@ if [ "$1" = validate ]; then
   }
   ok='import sys, yaml; sys.exit(sys.version_info < (3, 8))' needs='PyYAML (3.8+)'
   case "$1" in
-    verify | status | audit)
+    verify | status | audit | init | complete | force | reopen)
       script="$here/../tools/pipeline_validator.py"  # its S5 check needs the data filter (3.11.4+)
       ok='import tarfile, yaml; tarfile.data_filter'
       needs='PyYAML and tarfile.data_filter (3.11.4+)'
@@ -282,7 +299,7 @@ if [ "$1" = validate ]; then
       exec "$py" -I "$script" "$@"
     fi
   done
-  echo "cu-rules validate: no Python with $needs" \
+  echo "cu-rules $mode: no Python with $needs" \
     "found (tried /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3 python3 python, py -3, .venv); install PyYAML for one of them, not with" \
     "pip install --user: the validator runs isolated, -I (TD-226)" >&2
   exit 2

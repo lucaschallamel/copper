@@ -5,28 +5,15 @@ from __future__ import annotations
 import re
 import sys
 
-QUOTE_CHARS = re.compile(r"[\"'\\]")
-# text that names one once quotes are gone (`git ... commit ... -n`): fails closed
-# `git`, then `--no-v` after any skipper or `-..n..` after commit: found as first
-# positions, as one nested lazy regex took minutes on long text (S7 delta #3)
-SAID_GIT = re.compile(r"\b(?i:git)\b")
-SAID_STEPS = (
-    (re.compile(r"\b(?:push|commit|merge|rebase|am|pull)\b"), re.compile("--no-v")),
-    (re.compile(r"\bcommit\b"), re.compile(r"(?<![\w-])-[A-Za-z]*n")),
+# an expansion the shell may empty: `g$()it`, `pu$@sh`, `commi${x}t` (TD-237 S5 run-22)
+EXPANSION = re.compile(r"\$(?:\([^()]*\)|\{[^}]*\}|[@*#?$!0-9-]|\w+)")
+HEREDOC = re.compile(  # `cat <<'EOF'`: the word before `<<`, the delimiter, the body
+    # the body may be empty: a marker where the shell ends it (BUG-428 G2, S5)
+    r"(\S*)\s*<<(-)?\s*(['\"]?)(\w+)\3(?![\w'\"])[^\n]*\n"
+    r"((?=(?(2)\t*)\4(?:\n|$))|.*?\n)[ \t]*\4[ \t]*(?=\n|$)",
+    re.S,
 )
-# S4 r3: in text a shell runs, a skip is named within one command (`&& ls -ln` is
-# another); other runners keep the wide match, as `;` may sit in a message there
-SHELL_COMMAND_END = re.compile(r"[;&|\n]")
-SKIP_MARK = "'git commit --no-verify'"  # left where hidden text names a hook skip
-MAY_PUSH = re.compile(r"(?i:git)\b.*\b(push|send-pack)\b", re.DOTALL)  # `GIT`: D12
-OPERATOR_CHARS = re.compile(r"[;&|()]+")
-OPERATOR = re.compile(r";;|&&|\|\||\|&|[;&|()]")
-SEPARATORS = {";", ";;", "&", "&&", "|", "||", "|&", "(", ")"}
-# a comment stays; a quoted text or an escape that starts with `#` is a plain word
-HASHED = re.compile(
-    r"(?<![^\s;&|()])#[^\n]*|\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.DOTALL
-)
-MARK = "'git push'"  # left where hidden text named git push, so it still counts
+RIPGREP = re.compile(r"rg(\.exe)?")
 
 
 class Refused(Exception):
@@ -170,59 +157,3 @@ def _sequence(first: str, last: str, step: str | None) -> list[str]:
             chr(n) for n in range(a, b + (1 if b >= a else -1), by if b >= a else -by)
         ]
     return ["{" + first + ".." + last + "}"]
-
-
-def _lift(command: str) -> tuple[str, list[str]]:
-    """The command with each `$(...)` or backtick span as `$SUB`, and the spans."""
-    outer, inner, i = [], [], 0
-    while i < len(command):
-        tick = command[i] == "`"
-        if not (tick or command.startswith("$(", i)):
-            outer.append(command[i])
-            i += 1
-            continue
-        j, depth = i + (1 if tick else 2), 1
-        while j < len(command) and depth:
-            if tick:
-                depth -= command[j] == "`"
-            else:
-                depth += {"(": 1, ")": -1}.get(command[j], 0)
-            j += 1
-        inner.append(command[i + (1 if tick else 2) : j - (0 if depth else 1)])
-        mark = MARK if MAY_PUSH.search(inner[-1]) else "$SUB"
-        outer.append(mark + (" " + SKIP_MARK if _says_skip(inner[-1]) else ""))
-        i = j
-    return "".join(outer), inner
-
-
-def _operators(token: str) -> list[str]:
-    """shlex lexes `);` or `)&&` as one token: split it into the separators."""
-    if token in SEPARATORS or not OPERATOR_CHARS.fullmatch(token):
-        return [token]
-    return OPERATOR.findall(token)
-
-
-def _plain_hashes(text: str) -> str:
-    """`-m "#12 fix"` holds no comment: with the quotes gone, the words after it were
-    read as one (BUG-424 S5)."""
-
-    def plain(m: re.Match) -> str:
-        return m[0][0] + "_" + m[0][2:] if m[0][1:2] == "#" and m[0][0] != "#" else m[0]
-
-    return HASHED.sub(plain, text)
-
-
-def _says_skip(text: str, shell: bool = False) -> bool:
-    """Text naming a hook skip once quotes are gone (output whose words are unknown)."""
-    text = QUOTE_CHARS.sub("", text)
-    pieces = SHELL_COMMAND_END.split(text) if shell else [text]
-    return any(_names_skip(p) for p in pieces)
-
-
-def _names_skip(text: str) -> bool:
-    git = SAID_GIT.search(text)
-    for skipper, option in SAID_STEPS if git else ():
-        step = skipper.search(text, git.end())
-        if step and option.search(text, step.end()):
-            return True
-    return False

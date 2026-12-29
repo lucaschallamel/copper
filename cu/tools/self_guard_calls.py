@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import re
 
-from push_guard import EXPANSION
-from push_guard_text import shell_words
+from push_guard_text import EXPANSION, shell_words
 from self_guard_rules import Refused
 
 # the words a call must hold to be judged; the shim prefilters `tool_input` on the same

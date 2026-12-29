@@ -17,8 +17,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from push_guard_segments import HEREDOC  # noqa: E402
-from push_guard_text import shell_words  # noqa: E402
+from push_guard_text import HEREDOC, shell_words  # noqa: E402
 from self_guard_calls import TARGET, read_call  # noqa: E402
 from self_guard_cd import reached  # noqa: E402
 from self_guard_judge import RUNNERS, _guard_of, _judge_shell, _owners  # noqa: E402
@@ -34,6 +33,7 @@ from self_guard_rules import (  # noqa: E402
 from self_guard_shell import inline_program, lex  # noqa: E402
 from self_guard_state import Guard  # noqa: E402
 from self_guard_text import in_words, past_comments, readable  # noqa: E402
+from self_guard_walk import judge_walk  # noqa: E402
 
 PS_COMMENT = re.compile(
     r"('[^']*'|\"[^\"]*\")|<#.*?#>|(?<!\S)#[^\n]*", re.DOTALL
@@ -71,6 +71,7 @@ def _judge_call(tool: str, given: dict, guard: Guard) -> None:
     _judge_past_comments(given["command"], guard)
     if "$'" in given["command"]:  # a comment in `$'..\\n..'` text (BUG-424 F27)
         _judge_past_comments(command, guard)
+    judge_walk(given["command"], guard)
 
 
 def _judge_fed_programs(command: str, guard: Guard) -> None:

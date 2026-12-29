@@ -42,6 +42,9 @@ PARK_WORD_RE = re.compile(r"^(?!>)(?=.*(?:PARKED|NO-GO|DO NOT PULL))", re.M)
 
 DONE_STATES = {"done", "completed", "cancelled"}
 ACTIONABLE = {"todo", "ready", "in progress", "in-progress", "scheduled", "pending"}
+# Rule 04c: "Ready now" is grouped by work_kind, defects first; none goes last.
+WORK_KINDS = ("defect", "security", "capability", "debt", "spike")
+NO_KIND = "no work_kind"
 
 
 def _frontmatter(text: str) -> str:
@@ -89,6 +92,7 @@ def load(backlog: Path) -> dict[str, dict]:
             "depends_on": [canon(d) for d in _deps(fm)],
             "epic": (_scalar(fm, "epic") or _scalar(fm, "parent") or "").strip("'\""),
             "is_epic": sid.startswith("EP-"),
+            "work_kind": (_scalar(fm, "work_kind") or "").strip("'\"") or NO_KIND,
             "file": f.name,
             # Ready-bar inputs (see backlog-management/SKILL.md, the
             # "Draft -> Ready bar" section).
@@ -206,6 +210,22 @@ def _title_hint(sid: str, stories: dict) -> str:
     return sid
 
 
+def _ready_line(s: str, stories: dict, line) -> str:
+    v = stories[s]
+    if v["status"] in ACTIONABLE:
+        tag = " , ACTIONABLE"
+    elif v["parked"]:
+        tag = " , PARKED (condition 3: carries a park marker)"
+    elif not v["has_acs"]:
+        tag = " , needs acceptance criteria (condition 2)"
+    else:
+        # Dependencies are satisfied by construction here, so conditions 1-3
+        # all hold: this card is promotable by a one-word status edit. The
+        # resolver says what COULD be promoted, never what should be.
+        tag = " , **MEETS THE READY BAR** (promotable)"
+    return f"- {line(s)}{tag}"
+
+
 def render(res: dict) -> str:
     stories = res["stories"]
 
@@ -280,24 +300,21 @@ def render(res: dict) -> str:
     # ready / near
     out.append("## Ready now (all dependencies Done)")
     out.append("")
+    groups: dict[str, list[str]] = defaultdict(list)
+    for s in res["ready"]:
+        kind = stories[s]["work_kind"]
+        groups[kind if kind in WORK_KINDS else NO_KIND].append(s)
     if res["ready"]:
-        for s in res["ready"]:
-            v = stories[s]
-            if v["status"] in ACTIONABLE:
-                tag = " , ACTIONABLE"
-            elif v["parked"]:
-                tag = " , PARKED (condition 3: carries a park marker)"
-            elif not v["has_acs"]:
-                tag = " , needs acceptance criteria (condition 2)"
-            else:
-                # Dependencies are satisfied by construction here, so conditions 1-3
-                # all hold: this card is promotable by a one-word status edit. The
-                # resolver says what COULD be promoted, never what should be.
-                tag = " , **MEETS THE READY BAR** (promotable)"
-            out.append(f"- {line(s)}{tag}")
+        for kind in (*WORK_KINDS, NO_KIND):
+            if not groups[kind]:
+                continue
+            out.append(f"### {kind}")
+            out.append("")
+            out.extend(_ready_line(s, stories, line) for s in groups[kind])
+            out.append("")
     else:
         out.append("- (none)")
-    out.append("")
+        out.append("")
     out.append("## Near-ready (exactly one unmet dependency , the fastest unlocks)")
     out.append("")
     if res["near"]:

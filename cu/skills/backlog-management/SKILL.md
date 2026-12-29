@@ -1,7 +1,7 @@
 ---
 name: backlog-management
 description: Create, review, and validate backlog items using structured templates and story-type guidance. Provides the user story template, eight story-type guidance files, and three Python validation scripts as skill resources, plus a story-type selection guide for choosing the right backlog item format. Use when authoring user stories, epics, bugs, technical debt items, security items, spikes, CI items, or risk actions.
-version: 1.2.2
+version: 1.3.0
 last_updated: '2026-12-28'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: any agent or command creating or reviewing backlog items | Secondary: sprint planning, backlog grooming, story kickoffs'
@@ -119,10 +119,14 @@ field nobody maintained, not grooming capacity.
 All three are machine-checkable, and `dependency-resolver.py` computes them: its **Ready now**
 section marks each card `ACTIONABLE`, `MEETS THE READY BAR` (promotable with a one-word status
 edit), or names the specific condition that fails. Promotion stays a human act , the resolver says
-what _could_ be promoted, never what _should_ be.
+what _could_ be promoted, never what _should_ be. The section is grouped by `work_kind`, defects
+first; cards without one come last.
 
 - `story_type` values: `user_story`, `epic`, `bug`, `technical_debt`, `security`, `spike`,
   `continuous_improvement`, `risk_action`
+- `work_kind` values: `defect`, `security`, `capability`, `debt`, `spike` , the kind of risk the
+  card retires, whatever its prefix (Rule 04c). Set it on every open card; a `TD` that describes
+  wrong behaviour today is a `defect`. `user-story-validator.py` rejects any other value.
 - Always include `created` and `last_modified` dates in `YYYY-MM-DD` format
 
 ### Quality Standards

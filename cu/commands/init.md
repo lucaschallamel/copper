@@ -79,12 +79,15 @@ organisation, location, OS, editor, language preference, agent name) and skip di
 Silently verify :
 
 1. Run `/mcp` and note which servers are Connected vs Failed
-2. Confirm `opencode.jsonc` exists at the vault root
-3. Confirm `.claude/rules/cu/00-the-user.rules.md` exists
-4. Confirm `AGENTS.md` exists at the vault root
-5. Note the current default LLM model in `opencode.jsonc`
+2. Confirm `opencode.jsonc` exists at the vault root and note its default LLM model. On Claude Code,
+   skip this check: that host does not use the file
+3. Confirm `.claude/rules/cu/00-the-user.rules.md` exists. On Claude Code, the same path under the
+   home directory is enough too (rules installed for the user). With neither, ask the user to
+   install the `cu` plugin's rules
+4. Confirm `AGENTS.md` exists at the vault root. On Claude Code, a first run may find none: say so
+   and go on, Step 6 creates it
 
-Report the results to the user. If critical files are missing, stop and advise.
+Report the results to the user. If a file this host needs is missing, stop and advise.
 
 ---
 
@@ -198,10 +201,10 @@ Ask one at a time :
 **If Team/Project mode :** 16. Is this a shared/standardised environment, or does each team member
 have their own setup?
 
-**Action** : update `rules/00-the-user.rules.md` with a "Technical Environment" section. Also update
-the `filesystem` MCP server args in `opencode.jsonc` with the user's Documents folder path and any
-code directories mentioned. If proxy/VPN issues are reported, add them to a "Known Constraints"
-subsection.
+**Action** : update `rules/00-the-user.rules.md` with a "Technical Environment" section. On
+OpenCode, also update the `filesystem` MCP server args in `opencode.jsonc` with the user's Documents
+folder path and any code directories mentioned; on Claude Code, skip that file. If proxy/VPN issues
+are reported, add them to a "Known Constraints" subsection.
 
 ---
 
@@ -239,7 +242,8 @@ Ask one at a time :
 
 **Action** :
 
-- Update `AGENTS.md` : set the agent name in the identity section, add global instructions
+- Update `AGENTS.md` (create it if absent) : set the agent name in the identity section, add global
+  instructions
 - Update `rules/00-the-user.rules.md` : add an "AI Preferences" section
 - Scan the vault folder structure and update the structure section in `AGENTS.md` to match
 - If data sovereignty was flagged in Step 3, ensure `AGENTS.md` includes a directive to never send
@@ -325,7 +329,7 @@ After all updates are made :
 
    - `rules/00-the-user.rules.md` (list all sections created)
    - `AGENTS.md` (agent name, instructions)
-   - `opencode.jsonc` (if filesystem paths or providers were modified)
+   - `opencode.jsonc` (OpenCode only, if filesystem paths or providers were modified)
    - Symlinks created (list each with status)
    - Items marked `[TO BE CONFIGURED]` (if any questions were skipped)
 

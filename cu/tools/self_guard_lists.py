@@ -6,7 +6,7 @@ import re
 from fnmatch import fnmatch
 from pathlib import Path
 
-from push_guard_skip import RIPGREP
+from push_guard_text import RIPGREP
 from self_guard_cd import KEYWORDS
 from self_guard_paths import GLOB
 from self_guard_shell import launched, reads_only
@@ -170,6 +170,8 @@ def searches(rest: list[str], names: set[str]) -> bool:
 
 def holds_keys(rest: list[str]) -> bool:
     """`grep -rl enabledPlugins`: a settings file by what it holds."""
+    if rest[:1] == ["git"] and "grep" in rest:  # `git grep -l` prints them too
+        rest = rest[rest.index("grep") :]
     greps = bool(rest) and _is_grep(Path(rest[0]).name)
     return greps and _prints_names(rest) and any(map(CU_KEYS.search, rest))
 

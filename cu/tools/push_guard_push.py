@@ -1,202 +1,174 @@
-"""The push guard's rules for a push: where it goes and whether that is protected."""
+"""The push guard's rules for a push: which branches it writes, which are protected."""
 
 from __future__ import annotations
 
-import re
+from fnmatch import fnmatchcase
 
 from push_guard_git import (
     PROTECTED,
-    UNRESOLVED,
-    UNSEEN,
-    _git,
-    _git_args,
-    _git_head,
-    _owner,
-    _places,
-    _protected,
-    _routed,
-    _strip,
+    TOLD,
+    Git,
+    branch_name,
+    branch_untold,
+    current_branch,
 )
-from push_guard_text import MAY_PUSH, Refused
-from push_guard_words import _long, _runs_pager
+from push_guard_text import Refused, _braces
+from push_guard_words import _long
+from shell_params import BRANCH
 
-EXPANDERS = {"eval", "xargs", "source", "."}  # re-read or extend the git words
-EXPANDERS |= {"parallel"}  # GNU parallel: `parallel git push ::: main` (BUG-424 F5)
-# a redirect that makes no file: `2>&1`, `>/dev/null`; text joined on is a file's name
-NO_FILE = re.compile(r"(?<![<>&\\])(?:\d?>&\d|[\d&]?>>?[ \t]*/dev/null)(?=[\s;|&)]|$)")
-REF_PLACES = (">", "git-dir", "GIT_DIR", ".git")  # where a ref file may be written
-PUSH_VALUE = {"--push-option", "--receive-pack", "--exec", "--recurse-submodules"}
-PUSH_EVERY = {"--all", "--mirror", "--branches"}
-FOLLOWS_UPSTREAM = {"upstream", "tracking"}  # push.default; two names, one meaning
-PUSH_NONE = {"--help", "-h", "--dry-run", "-n"}  # nothing is pushed
-SHORT_VALUE = re.compile(r"-[^-=]*o")  # `-o`, `-fo`: o takes the next word
-# TD-209 S4: non-push git commands that only file or read text; any other git command
-# whose arguments name git push may run them (`rebase --exec`, `bisect run`,
-# `submodule foreach`, `fetch --upload-pack`) and is refused.
-TEXT_SUBS = {"commit", "tag", "notes", "log", "show", "shortlog", "stash", "merge"}
-TEXT_SUBS |= {"revert", "cherry-pick", "status", "diff", "blame", "add", "rm", "mv"}
-TEXT_SUBS |= {"restore", "describe", "rev-parse", "ls-files", "grep", "config"}
+EVERY = {"--all", "--mirror", "--branches"}
+VALUED = {"--push-option", "--receive-pack", "--exec", "--recurse-submodules", "--repo"}
+SUBTREE_VALUED = {"-P", "--prefix", "-m", "--message", "-b", "--branch", "--onto"}
+FOLLOWS_UPSTREAM = ("upstream", "tracking")  # push.default: two names, one meaning
+HEADS = {"HEAD", "@"}
+TRUE = {"true", "yes", "on", "1"}
 
 
-def _parse_push(args: list[str]) -> list[str] | None:
-    """Remote, then refspecs; None for `--help` or `--dry-run` in option position."""
-    positionals, i = [], 0
+def _parse(args: list[str]) -> tuple[list[str], str, bool, str] | None:
+    """The remote and the refspecs, `--repo`, `--tags`, the option that pushes every
+    branch; None when nothing is pushed."""
+    found, repo, tags, every, i = [], "", False, "", 0
     while i < len(args):
         arg = args[i]
-        name = arg.split("=", 1)[0]
-        if arg == "--":
-            return positionals + args[i + 1 :]
-        if _long(name, PUSH_EVERY):
-            raise Refused(f"`{arg}` pushes every branch, main included")
-        if _long(name, {"--repo"}):
-            raise Refused(f"{UNRESOLVED} (`--repo` names the remote)")
-        if arg in PUSH_NONE:
-            return None
-        if (_long(name, PUSH_VALUE) and "=" not in arg) or SHORT_VALUE.fullmatch(arg):
-            i += 1  # its value is never an option or a refspec
-        elif not arg.startswith("-"):
-            positionals.append(arg)
+        name, joined, value = arg.partition("=")
         i += 1
-    return positionals
+        if arg == "--":
+            found += args[i:]
+            break
+        if _pushes_nothing(name):
+            return None
+        if _long(name, EVERY):
+            every = arg
+        elif _long(name, VALUED):
+            if not joined:
+                value = args[i] if i < len(args) else ""
+                i += 1
+            repo = value if _long(name, {"--repo"}) else repo
+        elif arg.startswith("--"):
+            tags = tags or arg == "--tags"
+        elif arg.startswith("-"):
+            _, takes, rest = arg.partition("o")  # `-fo <value>`, `-fo<value>`
+            i += bool(takes and not rest)
+        else:
+            found.append(arg)
+    return found, repo, tags, every
 
 
-def _source(src: str, cwd: str | None, ctx: dict) -> str:
-    """The ref git pushes for a refspec with no destination: what `src` resolves to."""
-    if ctx["refs"]:
-        raise Refused(f"{UNRESOLVED} (a ref was repointed earlier in the command)")
-    full = _git(["rev-parse", "--symbolic-full-name", src], cwd) or ""
-    if src in ("HEAD", "@") and (ctx["moved"] or not full.startswith("refs/heads/")):
-        raise Refused(f"{UNRESOLVED} (HEAD is not a branch here)")
-    if not full:  # not there yet: made by this command, or git refuses it
-        if _strip(src) in ctx["created"]:  # `git checkout -b x && git push -u origin x`
-            return _strip(src)
-        text = NO_FILE.sub(" ", ctx["text"])  # BUG-428 F8, F11
-        if any(mark in text for mark in REF_PLACES):  # S7 F2
-            raise Refused(f"{UNRESOLVED} (`{src}` may be written as a ref first)")
-        return _strip(src)
-    if full.startswith("refs/tags/"):
-        return full  # a tag is no branch
-    if not full.startswith("refs/heads/"):
-        raise Refused(f"{UNRESOLVED} (`{src}` is not a branch here)")
-    return full[len("refs/heads/") :]  # a symbolic ref counts as its target
+def _pushes_nothing(option: str) -> bool:
+    """A dry run or a question for help, alone or as in `-fn`."""
+    if option.startswith("--"):
+        return option == "--help" or _long(option, {"--dry-run"})
+    letters = option.partition("o")[0]
+    return option.startswith("-") and bool(set(letters) & {"n", "h"})
 
 
-def _destination(spec: str, cwd: str | None, ctx: dict) -> str:
-    dst = spec.lstrip("+")
-    if ":" not in dst:
-        return _source(dst, cwd, ctx)
-    src, dst = dst.split(":", 1)
-    if not dst and not src:  # `:` and `+:` push every matching branch
+def _judge_names(git: Git, names: list[str]) -> None:
+    protected = git.protected()
+    for name in names:
+        # `refs/*` is every ref, `*` every branch
+        full = "refs/heads/" if name.startswith("refs/") else ""
+        if "*" in name and any(fnmatchcase(full + p, name.lower()) for p in protected):
+            raise Refused(f"`{name}` pushes every branch it matches, main included")
+        if name.lower() in protected:
+            # a name read from the repository is never echoed, only a typed one
+            typed = name not in TOLD and any(name in a for a in git.args)
+            known = name.lower() in PROTECTED or typed
+            said = name if known else "the remote's default branch"
+            raise Refused(f"it pushes to {said}")
+
+
+def _current(git: Git, name: str, branch: str) -> str | None:
+    """The branch git is on, here or in the folder that the name asks in; None: the
+    name is another one."""
+    asked = BRANCH.fullmatch(name)
+    folder = asked[1] if asked else None
+    if folder:
+        moved = git.notes.get(git.place(folder))
+        return moved or current_branch(git, folder)
+    return branch if asked or name in HEADS else None
+
+
+def _source(git: Git, name: str, branch: str) -> str:
+    """The branch a refspec without a destination names."""
+    current = _current(git, branch_name(name), branch)
+    if current is not None:
+        return current
+    return branch_name(git.full(name) or name)
+
+
+def _mapped(name: str, configured: list[str]) -> str | None:
+    """Where `remote.<name>.push` sends a branch pushed by its name alone."""
+    for spec in configured:
+        source, _, target = spec.lstrip("+").partition(":")
+        source, target = branch_name(source), branch_name(target)
+        start, star, end = source.partition("*")
+        if target and star and name.startswith(start) and name.endswith(end):
+            return target.replace("*", name[len(start) : len(name) - len(end)])
+        if target and name == source:
+            return target
+    return None
+
+
+def _target(git: Git, spec: str, branch: str, configured: list[str]) -> str:
+    source, colon, target = spec.lstrip("+").partition(":")
+    if colon and not source and not target:
         raise Refused("`:` pushes every matching branch, main included")
-    if not dst or dst in ("HEAD", "@"):
-        return _source(dst or src, cwd, ctx)
-    return _strip(dst)
+    if target:
+        target = branch_name(target)
+        current = _current(git, target, branch)
+        return target if current is None else current
+    name = _source(git, source, branch)
+    if configured and source not in HEADS:
+        return _mapped(name, configured) or name
+    known = _current(git, source, branch) is not None
+    if git.config("push.default") in FOLLOWS_UPSTREAM and not known:
+        return branch_name(git.config(f"branch.{name}.merge")) or name
+    return name
 
 
-def _judge_bare(remote: str | None, cwd: str | None, moved: bool) -> None:
-    if moved:
-        raise Refused(f"{UNRESOLVED} (a bare push after a directory change)")
-    if _git(["config", "push.default"], cwd) == "matching":
+def _bare(git: Git, branch: str, configured: list[str]) -> list[str]:
+    """What a push without a refspec writes: git's config decides."""
+    if configured:
+        return [_target(git, spec, branch, []) for spec in configured]
+    default = git.config("push.default")
+    if default == "matching":
         raise Refused("push.default is `matching`, which pushes main too")
-    target = _git(["rev-parse", "--symbolic-full-name", "@{push}"], cwd) or ""
-    push_remote = _owner(target, cwd)
-    if push_remote is None:
-        raise Refused(f"{UNRESOLVED} (no push destination is configured)")
-    if remote and remote != push_remote:
-        raise Refused(f"{UNRESOLVED} (a bare push to a remote other than its own)")
-    if _routed(push_remote, cwd):
-        raise Refused(f"{UNRESOLVED} (remote.{push_remote}.push or mirror is set)")
-    # Every name git may push to: the tracking ref's, the branch's own, its upstream's;
-    # a fetch refspec can rename the tracking ref (S5 audit).
-    current = _source("HEAD", cwd, {"refs": False, "moved": False})
-    merge = _git(["config", f"branch.{current}.merge"], cwd) or ""
-    names = {target[len(f"refs/remotes/{push_remote}/") :], current, _strip(merge)}
-    protected = _protected(push_remote, cwd)
-    for branch in sorted(n for n in names if n.lower() in protected):
-        named = branch if branch.lower() in PROTECTED else "the remote's default branch"
-        raise Refused(f"it pushes to {named}")  # never echo a repo's own name
+    if default in FOLLOWS_UPSTREAM:
+        return [branch_name(git.config(f"branch.{branch}.merge"))]
+    return [branch]  # under `simple`, git refuses an upstream of another name
 
 
-def _judge_push(args: list[str], ctx: dict) -> None:
-    positionals = _parse_push(args)
-    if positionals is None:
+def judge_push(git: Git, moved: str | None) -> None:
+    """`moved`: the branch an earlier command of the call switched to."""
+    parsed = _parse(git.args)
+    if parsed is None:
         return
-    if any(UNSEEN.search(p) for p in positionals):  # filled in after we look
-        raise Refused(f"{UNRESOLVED} (the shell fills in the remote or branch)")
-    if ctx["lost"]:
-        raise Refused(f"{UNRESOLVED} ({ctx['lost']})")
-    remote, specs = (positionals[0], positionals[1:]) if positionals else (None, [])
-    if not specs:
-        _judge_bare(remote, ctx["dirs"][0], ctx["moved"])
+    found, repo, tags, every = parsed
+    if every:
+        raise Refused(f"`{every}` pushes every branch, main included")
+    branch = moved or current_branch(git)
+    remote = found[0] if found else repo
+    for key in (f"branch.{branch}.pushRemote", "remote.pushDefault"):
+        remote = remote or git.config(key)
+    remote = remote or git.config(f"branch.{branch}.remote") or "origin"
+    if git.config(f"remote.{remote}.mirror").lower() in TRUE:
+        raise Refused("remote.<name>.mirror is set, which pushes every branch")
+    configured = git.configs(f"remote.{remote}.push")
+    specs = [spec for word in found[1:] for spec in _braces(word)]
+    if specs:
+        names = [_target(git, spec, branch, configured) for spec in specs]
+    elif tags:  # tags alone
         return
-    for cwd in ctx["dirs"]:  # every repository the push may run in (S5 audit)
-        if _routed(remote, cwd):
-            raise Refused(f"{UNRESOLVED} (remote.{remote}.push or mirror is set)")
-        protected = _protected(remote, cwd)
-        follows = _git(["config", "push.default"], cwd) in FOLLOWS_UPSTREAM
-        for spec in specs:
-            dst = _destination(spec, cwd, ctx)
-            if follows and spec.partition(":")[2] == "":  # BUG-428 G3
-                _judge_upstream(dst, protected, cwd, ctx)
-            if dst.lower() in protected:
-                raise Refused(f"it pushes to {dst}")
+    else:
+        names = _bare(git, branch, configured)
+    if "" in names and branch_untold():
+        raise Refused("git did not say which branch it pushes")
+    _judge_names(git, names)
 
 
-def _judge_upstream(
-    branch: str, protected: set[str], cwd: str | None, ctx: dict
-) -> None:
-    """`push.default=upstream`: a named push goes to the branch's upstream (measured),
-    not to its own name."""
-    say = f"push.default sends it to the branch's upstream; name it: {branch}:{branch}"
-    if ctx["switched"]:
-        raise Refused(f"{UNRESOLVED} ({say})")
-    merge = _strip(_git(["config", f"branch.{branch}.merge"], cwd) or "")
-    if merge.lower() in protected:
-        raise Refused(f"it pushes to {merge} ({say})")
-
-
-def _judge_subtree(args: list[str], head: dict, state: dict) -> None:
-    """`git subtree push --prefix=<dir> <remote> [<local>:]<branch>`: any word may be
-    the branch, as options and values may follow it."""
-    dirs, lost = _places(state["dirs"], head["chdirs"])  # `git -C ../b subtree push`
-    lost = lost or state["lost"] or head["lost"]
-    if lost or any(UNSEEN.search(a) for a in args):
-        raise Refused(f"{UNRESOLVED} (`git subtree push` to a branch it cannot see)")
-    words = [a for b, a in zip(["", *args], args) if b not in ("-P", "--prefix")]
-    names = {_strip(a.lstrip("+").rpartition(":")[2]) for a in words}
-    for cwd in dirs:
-        for name in sorted(n for n in names if n.lower() in _protected(None, cwd)):
-            raise Refused(f"it pushes to {name}")
-
-
-def _judge_mention(words: list[str], raw: list[str], start, state) -> None:
-    """A non-reader segment naming git and push: allowed only if understood."""
-    before = {w.rsplit("/", 1)[-1] for w in words[: start or 0]}
-    if start is None or before & EXPANDERS:
-        raise Refused(f"{UNRESOLVED} (a command it cannot read names git push)")
-    found = _git_args(words[start:])
-    if found is None and start == 0:
-        i, head = _git_head(words)
-        sub, args = (words[i] if i < len(words) else ""), words[i + 1 :]
-        runs = sub not in TEXT_SUBS or (sub == "grep" and _runs_pager(args))
-        if runs and MAY_PUSH.search(" ".join(args)):  # S4 F1: `rebase --exec`
-            raise Refused(
-                f"{UNRESOLVED} (`git {sub}` may run a command naming git push)"
-            )
-        verb = next((a for a in args if not a.startswith("-")), "")
-        if sub == "subtree" and UNSEEN.search(verb):
-            raise Refused(f"{UNRESOLVED} (`git subtree {verb}` may be a push)")
-        if sub == "subtree" and "push" in args:
-            _judge_subtree(args[args.index("push") + 1 :], head, state)
-        return  # a visible git command that only files text: `commit -m "#12 push"`
-    if found is None:
-        raise Refused(f"{UNRESOLVED} (git behind a command it cannot read)")
-    if state["hidden"] and any(w[:1] == "#" for w in raw):
-        raise Refused(f"{UNRESOLVED} (a quoted `#` hides part of the push)")
-    args, head = found
-    dirs, lost = _places(state["dirs"], head["chdirs"])
-    moved = state["moved"] or head["moved"] or start > 0
-    lost = state["lost"] or head["lost"] or lost
-    ctx = {"dirs": dirs, "moved": moved, "lost": lost, "refs": state["refs"]}
-    ctx["switched"] = state["switched"]
-    _judge_push(args, {**ctx, "text": state["text"], "created": state["created"]})
+def judge_subtree(git: Git) -> None:
+    """`git subtree push --prefix=<dir> <remote> [<local>:]<branch>`."""
+    args = git.args[git.args.index("push") + 1 :]
+    words = [a for b, a in zip(["", *args], args) if b not in SUBTREE_VALUED]
+    names = [w.lstrip("+").rpartition(":")[2] for w in words if not w.startswith("-")]
+    _judge_names(git, [branch_name(n) for n in names[1:]])

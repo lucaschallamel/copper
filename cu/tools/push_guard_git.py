@@ -1,168 +1,188 @@
-"""What the push guard asks git and git's own words: options, folders, remotes."""
+"""What the push guard asks git: its config, its branches, its remotes, its builtins."""
 
 from __future__ import annotations
 
 import functools
-import re
+import os
 import subprocess
-from pathlib import Path
-
-from push_guard_text import MAY_PUSH, Refused
+from dataclasses import dataclass
 
 PROTECTED = ("main", "master")
-GIT_TIMEOUT = 5  # seconds per git call; the hook entry allows 15 (D5)
+GIT_TIMEOUT = 5  # seconds per git call; the hook entry allows 15
 RUN = {"capture_output": True, "text": True, "timeout": GIT_TIMEOUT, "check": False}
-RUN["errors"] = "surrogateescape"  # a non-UTF-8 config byte is text, not a crash (S4)
-UNSEEN = re.compile(r"[${}*?\[]")  # filled in by the shell after the guard looks
-GIT_VALUE = {"-c", "--namespace", "--exec-path", "--config-env", "--attr-source"}
-GIT_MOVE = {"-C", "--git-dir", "--work-tree"}
-GIT_FLAGS = {"-p", "--paginate", "-P", "--no-pager", "--bare", "--no-replace-objects"}
-GIT_FLAGS |= {"--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs"}
-GIT_FLAGS |= {"--icase-pathspecs", "--no-optional-locks", "--no-advice"}
-PLUMBING_PUSH = {"send-pack", "http-push"}  # update remote refs without `push`
-CONFIG_ROUTES = ("push.", "remote.", "branch.")  # -c keys that reroute a push
-UNRESOLVED = "its destination cannot be determined"
+RUN["errors"] = "surrogateescape"  # a non-UTF-8 config byte is text, not a crash
+VALUED = {"-c", "-C", "--git-dir", "--work-tree", "--namespace", "--config-env"}
+VALUED |= {"--attr-source"}
+# its questions only read: a repository of another user is read too, as the call may
+# name it safe, and none of its programs is run
+ASKED = ("-c", "safe.directory=*", "-c", "core.fsmonitor=false")
+# nor is a missing object fetched, by a program that the repository's config names. Each
+# protocol is named: its own setting wins over `protocol.allow`
+for _name in ("", "ssh.", "git.", "http.", "https.", "file.", "ext."):
+    ASKED += ("-c", f"protocol.{_name}allow=never")
+EVERYWHERE = "--global"  # the place of a user's own config, for every repository
+PLACES = {"--git-dir", "--work-tree"}
+HOOKS = "core.hookspath"
+# `-c` keys that change a push
+ROUTES = ("push.", "remote.", "branch.", "alias.", "help.")
 
 
-def _git(args: list[str], cwd: str | None) -> str | None:
-    done = subprocess.run(["git", *args], cwd=cwd, **RUN)
-    return done.stdout.strip() if done.returncode == 0 else None
-
-
-def _git_head(words: list[str]) -> tuple[int, dict]:
-    """Where the git subcommand is, and where git looks (`-C`, `--git-dir`)."""
-    head = {"moved": False, "chdirs": [], "lost": None, "unknown": False}
-    i = 1
-    while i < len(words) and words[i].startswith("-"):
-        name, joined = words[i].split("=")[0], "=" in words[i]
-        takes = (name in GIT_VALUE or name in GIT_MOVE) and not joined
-        value = words[i + 1] if takes and i + 1 < len(words) else ""
-        key = value.lower()
-        routes = key.startswith(CONFIG_ROUTES) and "push" in words[i + 2 :]
-        if name == "-c" and (routes or key.startswith("alias.")):  # an alias can push
-            raise Refused(f"{UNRESOLVED} (a `-c` setting changes where it pushes)")
-        if name == "-c" and MAY_PUSH.search(value):  # `core.editor=git push ...`
-            raise Refused(f"{UNRESOLVED} (a `-c` command names git push)")
-        if name == "-C" and takes:
-            head["chdirs"].append(value)
-        elif name in GIT_MOVE:
-            head["lost"] = "git is pointed at another repository"
-        head["unknown"] |= name not in GIT_VALUE | GIT_MOVE | GIT_FLAGS
-        head["moved"] |= name in GIT_MOVE
-        i += 2 if takes else 1
-    return i, head
-
-
-def _git_args(words: list[str]) -> tuple[list[str], dict] | None:
-    """Arguments after `push`, and where git looks; None if not a push."""
-    i, head = _git_head(words)
-    sub = words[i] if i < len(words) else ""
-    if sub == "push":
-        return words[i + 1 :], head
-    if sub in PLUMBING_PUSH:
-        raise Refused(f"{UNRESOLVED} (`git {sub}` updates remote refs directly)")
-    if not sub or UNSEEN.search(sub):  # cut short, or `git $SUB`
-        raise Refused(f"{UNRESOLVED} (the git command is not visible)")
-    if head["unknown"] and "push" in words[i:]:  # `--attr-source HEAD push` (S5 audit)
-        raise Refused(f"{UNRESOLVED} (a git option it does not know)")
-    return None
+SILENT: list = []  # the questions of this call that git did not answer
+TOLD: set = set()  # branches that git named for a `$(...)` of this call
 
 
 @functools.lru_cache(maxsize=None)  # noqa: UP033 (functools.cache needs 3.9; 3.8+)
-def _builtins() -> frozenset:
-    """Git's builtins, which an alias of the same name never replaces (TD-209), less
-    the deprecated ones (`whatchanged`), which an alias does replace (git help config;
-    S5)."""
-    names = []
-    for kind in ("builtins", "deprecated"):
-        try:
-            done = subprocess.run(["git", f"--list-cmds={kind}"], **RUN)
-        except (OSError, subprocess.SubprocessError):
-            return frozenset()  # an alias is then resolved anyway: the safe side
-        if done.returncode != 0:
-            return frozenset()
-        names.append(set(done.stdout.split()))
-    return frozenset(names[0] - names[1])
-
-
-def _corrects(raw: list[str], dirs) -> bool:
-    """git runs a misspelt command as the nearest one (`psuh`): help.autocorrect."""
-    if any("autocorrect" in w.lower() for w in raw):  # `-c`, GIT_CONFIG_* (S5)
-        return True
-    off = {None, "", "0", "false", "no", "off", "never", "show"}
-    return any(_git(["config", "help.autocorrect"], d) not in off for d in dirs)
-
-
-@functools.lru_cache(maxsize=None)  # noqa: UP033 (functools.cache needs 3.9; 3.8+)
-def _installed() -> frozenset:
-    """Git's commands and the `git-<sub>` programs on PATH; empty if git cannot say."""
+def _answer(args: tuple, here: str | None) -> str:
+    """What git prints, or nothing when it cannot answer. Cleared for each call."""
     try:
-        done = subprocess.run(["git", "--list-cmds=main,others"], **RUN)
-    except (OSError, subprocess.SubprocessError):
-        return frozenset()  # then an unknown subcommand is refused: the safe side
-    return frozenset(done.stdout.split()) if done.returncode == 0 else frozenset()
+        done = subprocess.run(["git", *ASKED, *args], cwd=here, **RUN)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        # a folder that is not there yet is an answer: git runs nothing in it
+        missing = isinstance(error, OSError) and here and not os.path.isdir(here)
+        if not missing and not isinstance(error, ValueError):
+            SILENT.append(args)
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
-def _remotes(cwd: str | None) -> set[str]:
-    return set((_git(["remote"], cwd) or "").split())
+def forget() -> None:
+    """For a new call: config may have changed since the last one."""
+    _answer.cache_clear()
+    SILENT.clear()
+    TOLD.clear()
 
 
-def _protected(remote: str | None, cwd: str | None) -> set[str]:
-    """Lower-cased: a remote on a case-insensitive filesystem takes `MAIN` as main.
-    Every remote's default branch counts, whichever remote or URL is named: two remotes
-    can share a URL, and only one may have its HEAD recorded (S5 audit)."""
-    names = set(PROTECTED)
-    for name in _remotes(cwd):
-        prefix = f"refs/remotes/{name}/"  # full name: `--short` misleads (S5 audit)
-        default = _git(["symbolic-ref", f"{prefix}HEAD"], cwd)
-        if default and default.startswith(prefix):
-            names.add(default[len(prefix) :])
-    return {n.lower() for n in names}
+@dataclass
+class Git:
+    """One git call, and git asked in the same place with the same routes."""
+
+    sub: str
+    args: list[str]
+    here: str
+    before: list[str]  # `git` and its own options, as typed
+    options: list[str]  # those that change what git answers
+    settings: list[str]  # every `-c` value
+    notes: dict  # what the same call changed before it, its config by repository
+
+    def ask(self, *args: str) -> str:
+        return _answer((*self.options, *args), self.here)
+
+    def configs(self, key: str) -> list[str]:
+        """Read from the whole list, so a call of many git commands asks git once."""
+        for place in (self.place(), EVERYWHERE) if self.notes else ():
+            if (place, key.lower()) in self.notes:
+                return self.notes[place, key.lower()]
+        section, _, rest = key.partition(".")
+        middle, dot, last = rest.rpartition(".")
+        key = f"{section.lower()}.{middle}{dot}{last.lower()}"  # as git lists it
+        listed = self.ask("config", "-z", "--list").split("\0")
+        found = (entry.partition("\n") for entry in listed)
+        return [value for name, _, value in found if name == key]
+
+    def say(self, key: str, values: list[str], everywhere: bool = False) -> None:
+        """Config that this command writes; no values: it takes the key away."""
+        place = EVERYWHERE if everywhere else self.place()
+        self.notes[place, key.lower()] = values
+
+    def moved_hooks(self) -> bool:
+        """The call sent git to other hooks than those it finds now."""
+        return any((p, HOOKS) in self.notes for p in (self.place(), EVERYWHERE))
+
+    def config(self, key: str) -> str:
+        return (self.configs(key) or [""])[-1]
+
+    def ask_in(self, folder: str, *args: str) -> str:
+        return _answer((*self.options, *args), self._joined(folder))
+
+    def _joined(self, folder: str) -> str:
+        path = os.path.join(self.here, os.path.expanduser(folder))
+        return os.path.normpath(path)
+
+    def place(self, folder: str = "") -> str:
+        """The repository of a folder: one, by whatever text the folder is named."""
+        found = self.ask_in(folder, "rev-parse", "--absolute-git-dir")
+        return found or self._joined(folder)
+
+    def full(self, ref: str) -> str:
+        """A ref's full name; a symbolic one gives its target."""
+        return self.ask("rev-parse", "--symbolic-full-name", ref)
+
+    def protected(self) -> set[str]:
+        """Lower-cased: a remote on a case-insensitive disk takes `MAIN` as main. Every
+        remote's default branch counts, as two remotes can share a URL."""
+        names = set(PROTECTED)
+        for remote in self.ask("remote").split():
+            prefix = f"refs/remotes/{remote}/"
+            default = self.ask("symbolic-ref", f"{prefix}HEAD")
+            if default.startswith(prefix):
+                names.add(default[len(prefix) :])
+        return {n.lower() for n in names}
 
 
-def _routed(remote: str | None, cwd: str | None) -> str | None:  # push or mirror
-    if not remote:
-        return None
-    # pre-config remotes: `git remote` does not list them, `git push` still reads them
-    for legacy in (f"remotes/{remote}", f"branches/{remote}"):
-        path = _git(["rev-parse", "--git-path", legacy], cwd)
-        if path and Path(cwd or ".", path).exists():
-            return f"{legacy} file"
-    if remote not in _remotes(cwd):
-        return None
-    push = _git(["config", "--get-all", f"remote.{remote}.push"], cwd)
-    return push or _git(["config", "--get", f"remote.{remote}.mirror"], cwd)
+def _given(env: dict[str, list[str]]) -> list[str]:
+    """The settings that `GIT_CONFIG_COUNT` and its keys and values give."""
+    count = (env.get("GIT_CONFIG_COUNT") or [""])[-1]
+    settings = []
+    for i in range(min(int(count), 100) if count.isdecimal() else 0):
+        names = (f"GIT_CONFIG_KEY_{i}", f"GIT_CONFIG_VALUE_{i}")
+        key, value = ((env.get(name) or [""])[-1] for name in names)
+        settings.append(f"{key}={value}")
+    return settings
 
 
-def _strip(name: str) -> str:
+def read_git(
+    words: list[str], here: str, env: dict[str, list[str]], notes: dict
+) -> Git:
+    """The subcommand after git's own options, and where git works."""
+    settings = _given(env)
+    options, i = [], 1
+    if "GIT_DIR" in env:
+        options.append(f"--git-dir={env['GIT_DIR'][0]}")
+    while i < len(words) and words[i].startswith("-"):
+        name, joined, value = words[i].partition("=")
+        takes = name in VALUED and not joined
+        if takes:
+            value = words[i + 1] if i + 1 < len(words) else ""
+        if name == "-C":
+            here = os.path.join(here, os.path.expanduser(value))
+        elif name in PLACES:
+            options.append(f"{name}={value}")
+        elif name in ("-c", "--config-env"):
+            settings.append(value if name == "-c" else _from_env(value, env))
+        i += 2 if takes else 1
+    routes = [s for s in settings if s.lower().startswith(ROUTES)]
+    options += [word for setting in routes for word in ("-c", setting)]
+    sub = words[i] if i < len(words) else ""
+    return Git(sub, words[i + 1 :], here, words[:i], options, settings, notes)
+
+
+def _from_env(value: str, env: dict[str, list[str]]) -> str:
+    """`--config-env=<key>=<variable>` as the setting it gives."""
+    key, _, variable = value.rpartition("=")
+    return f"{key}={(env.get(variable) or [''])[0]}"
+
+
+def builtins() -> set[str]:
+    """Git's builtins, which an alias of the same name never replaces, less the
+    deprecated ones (`whatchanged`), which it does (git help config)."""
+    known = _answer(("--list-cmds=builtins",), None).split()
+    return set(known) - set(_answer(("--list-cmds=deprecated",), None).split())
+
+
+HEAD = ("symbolic-ref", "HEAD")  # the question for the branch git is on
+
+
+def current_branch(git: Git, folder: str = "") -> str:
+    return branch_name(git.ask_in(folder, *HEAD))
+
+
+def branch_untold() -> bool:
+    """Git took too long to name its branch, or did not start."""
+    return any(args[-2:] == HEAD for args in SILENT)
+
+
+def branch_name(ref: str) -> str:
     for prefix in ("refs/heads/", "heads/"):  # git reads `heads/main` as the branch
-        if name.startswith(prefix):
-            return name[len(prefix) :]
-    return name
-
-
-def _owner(target: str, cwd: str | None) -> str | None:
-    """The configured remote whose tracking refs hold `target` (names may hold `/`)."""
-    owners = [r for r in _remotes(cwd) if target.startswith(f"refs/remotes/{r}/")]
-    return max(owners, key=len) if owners else None
-
-
-def _places(
-    dirs: list, targets: list[str], home_set: bool = False
-) -> tuple[list, str | None]:
-    """The directories `cd` or `git -C` may lead to from each of `dirs`."""
-    for target in targets:
-        if UNSEEN.search(target) or target == "-":
-            return dirs, "a directory the shell fills in"
-        if target.startswith("~") and home_set:  # `HOME=x; cd ~` (S7 F4)
-            return dirs, "HOME is changed in the command"
-        try:
-            found = {Path(d or Path.cwd()) / Path(target).expanduser() for d in dirs}
-        except RuntimeError:  # `~nosuchuser` (S4): no such home
-            return dirs, "a home directory that does not exist"
-        if len(found) > 64:  # S5 audit: candidates multiply with each target
-            return dirs, "too many directories to follow"
-        dirs = sorted(str(d) for d in found if d.is_dir())
-        if not dirs:
-            return dirs, "a directory that does not exist yet"
-    return dirs, None
+        if ref.startswith(prefix):
+            return ref[len(prefix) :]
+    return ref

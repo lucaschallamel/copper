@@ -27,3 +27,7 @@ argument, run `status` and say so. If `python3` is not found, run the last line 
 Never write, edit or delete the hook yourself, and never offer to merge it into another hook: the
 script refuses when a hook or a hook manager (husky, lefthook) is already there, and prints what to
 add, so the user decides. Report a refusal as it is.
+
+After an `uninstall`, `cu` on Claude Code reports that the guard is gone and asks you to stop: it
+cannot know who asked for it. If the user asked for this uninstall, tell them so and go on.
+Otherwise stop, as the note says.

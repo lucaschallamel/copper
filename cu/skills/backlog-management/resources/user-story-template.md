@@ -6,6 +6,7 @@ epic: '[Related epic or initiative]' # optional - for linking US/BUG/TD/SEC/SP t
 priority: Medium
 story_points:
 status: Draft
+work_kind: capability # defect, security, capability, debt, spike
 assignee: '' # Team member assigned to this story (visible on Kanban board)
 author: '' # Story author (the authoring identity, e.g. QUAD)
 created: YYYY-MM-DD
