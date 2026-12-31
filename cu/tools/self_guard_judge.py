@@ -1,253 +1,256 @@
-"""The self guard on a shell command: its segments, the text they run, the places they
-reach."""
+"""The self guard's judgement of one program start (US-428): does it change a file that
+a guard depends on, git's config that moves the hooks, or switch the `cu` plugin off?
+
+Only a recognised yes refuses. The message names what was recognised."""
 
 from __future__ import annotations
 
 import os
 import re
-from functools import lru_cache
 from pathlib import Path
 
-from push_guard_text import shell_words
-from push_guard_words import SHELL_RUNNERS, redefines
-from self_guard_calls import TARGET
-from self_guard_cd import KEYWORDS, reached, unmoved, walk
-from self_guard_find import acts_on_found, tested
-from self_guard_lists import handed
-from self_guard_names import _holds_settings, _named_settings, _names
-from self_guard_paths import GLOB, copies_over
-from self_guard_rules import SETTINGS_NAMES, UNINSTALL, Refused, git_config_writes
-from self_guard_shell import (
-    ASSIGNMENT,
-    READERS,
-    SUBSTITUTION,
-    assigned,
-    call_facts,
-    expanded,
-    inline_program,
-    launched,
-    lex,
-    plugin_off,
-    reads_only,
-    run_positions,
+import push_guard_git
+import self_guard_paths
+import self_guard_search
+from push_guard_git import Git, read_git
+from push_guard_programs import started
+from push_guard_words import read_options
+from self_guard_finds import found
+from self_guard_git import (
+    cleans,
+    cleans_settings,
+    git_written,
+    pathspecs,
+    placed,
 )
-from self_guard_state import Guard, home_of
+from self_guard_makefile import recipes
+from self_guard_owners import guard_of, owners_of, repository
+from self_guard_paths import CONFIG, UNSEEN, guarded, real
+from self_guard_places import files, folders
+from self_guard_programs import changed, imported, program, texts
+from self_guard_rules import CU_KEY, HOOK_KEY, SECTIONS, Refused
+from self_guard_scripts import PRINTED
+from self_guard_state import Guard
+from self_guard_writes import written
+from shell_starts import Run
+from shell_state import LONGEST, State, handed_on
+from shell_walker import walk
+from shell_wrappers import name_of
 
-SHELLS = SHELL_RUNNERS | {"csh", "tcsh", "fish"}  # they run what is piped to them
-RUNNERS = SHELLS | {"trap", "watch"}  # a shell runs a text they are given
-ENV_SPLITS = ("-S", "--split-string")  # `env -S 'rm x'` runs the text
-GLOB_MOST = 64  # paths one glob may name; each repository costs several git calls
-EXPANDS = re.compile(r"`|\$(?![A-Za-z_]\w*|\{[A-Za-z_]\w*\})")
+DEEP = 3  # programs that start programs
+SHOWN = 100  # characters of a path in the message
+# the files that a diff changes, removes, moves or gives another mode
+PATCHED = re.compile(
+    r"^(?:\+\+\+ (?:b/)?|--- (?:a/)?(?=.*\n\+\+\+ )|rename (?:from|to) |copy to "
+    r"|diff --git a/(?=.*\n(?:old|deleted) ))(\S+)",
+    re.MULTILINE,
+)
+APPLIES = {"apply", "am"}
+SHOWS = {"--check", "--stat", "--numstat", "--summary", "--cached", "--dry-run"}
+AWKS = {"awk", "gawk", "mawk"}
+SYSTEM = re.compile(r"system\(\s*\"([^\"]+)\"")
+INSTALLER = {"guard_install.py", "guard_install"}
 
 
-def quiet(words: list[str]) -> bool:
-    """Only assignments, each `$` a plain `$NAME`/`${NAME}`: `$(..)`, `$'..'`, `$[..]`,
-    `${x@P}`, `${a[..]}` can run a command (S4 r3 #1, S5 F2), as can `env -S..` (S5)."""
-    return all(ASSIGNMENT.match(w) and not EXPANDS.search(w) for w in words)
+def forget() -> None:
+    for known in (
+        guard_of,
+        repository,
+        real,
+        files,
+        folders,
+    ):  # the disk may differ next time
+        known.cache_clear()
+    self_guard_paths.HIDDEN_TOO[0] = False
+    self_guard_search.forget()
+    push_guard_git.forget()
 
 
-# --- the shell tools -----------------------------------------------------------------
+def _judge_paths(paths: list[str], here: str, guard: Guard) -> None:
+    for path in dict.fromkeys(paths):
+        full = os.path.normpath(os.path.join(here, os.path.expanduser(path)))
+        if len(full) > LONGEST:
+            continue
+        for owner in owners_of([full.replace("\0", "")], guard):
+            what = guarded(path, here, owner)
+            if what:
+                raise Refused(f"it changes `{path[:SHOWN]}`, {what}")
 
 
-def _unknown(words: list[str], why: str) -> None:
-    """A write naming a target, where the guard cannot know the folder or path."""
-    if not reads_only(words) and any(TARGET.search(w) for w in words):
-        raise Refused(f"it writes {why}")
+def judge_run(run: Run, guard: Guard, depth: int = 0) -> None:
+    """Raise `Refused` for a change that the guards would not survive."""
+    if depth > DEEP:
+        return
+    self_guard_paths.options(run.state)
+    run.folders = tuple(f for f in run.folders if len(f) <= LONGEST)
+    for here in run.folders:
+        _judge_paths(run.writes, here, guard)
+        if run.words:
+            _judge_words(run, here, guard)
+    if run.words:
+        _judge_plugin(run.words, guard)
+        _judge_installer(run.words)
+        _judge_started(run, guard, depth)
+
+
+def _judge_words(run: Run, here: str, guard: Guard) -> None:
+    """What the program itself changes when it runs in the folder `here`."""
+    name = name_of(run.words[0])
+    _judge_paths(written(run.words, here), here, guard)
+    if name == "git":
+        _judge_git(read_git(run.words, here, run.env, {}), guard)
+    elif name == "find":
+        roots = [w for w in run.words[1:3] if w[:1] not in ("-", "(", "!")]
+        below = [os.path.join(here, root, "*/.git") for root in roots]
+        for owner in owners_of([os.path.join(here, ".git"), *below], guard):
+            _judge_paths(found(run.words, here, owner), here, guard)
+    applies = name == "patch" or (name == "git" and APPLIES & set(run.words))
+    if applies and ("--apply" in run.words or not SHOWS & set(run.words)):
+        _judge_paths(_in_diff(run), here, guard)
+
+
+def _judge_started(run: Run, guard: Guard, depth: int) -> None:
+    """What a Makefile, `awk` or an inline program starts or changes in its turn."""
+    name = name_of(run.words[0])
+    if name in ("make", "gmake"):
+        for text, folder in recipes(run):
+            _judge_text(text, run, guard, depth, folder)
+    elif name in AWKS:
+        files = read_options(run.words[1:], "Fvfi", {"--file": "f"}).get("f", [])
+        own = [run.state.files.get(run.state.path(file)) or "" for file in files]
+        for here in run.folders:
+            _judge_paths([p for t in own for p in PRINTED.findall(t)], here, guard)
+        for text in SYSTEM.findall("\n".join([*run.words[1:], *own])):
+            _judge_text(text, run, guard, depth)
+    elif program(run):
+        _judge_program(program(run), run, guard, depth)
+
+
+def _in_diff(run: Run) -> list[str]:
+    """The files of a diff that the call itself holds: `patch -p1 <<'E'`."""
+    files = (run.state.files.get(run.state.path(word)) for word in run.words[1:])
+    diffs = [text for text in (run.fed, *files) if text]
+    given = read_options(run.words[1:], "dC", {"--directory": "d"})
+    folder = given.get("d", [""])[-1]  # `patch -d x`, `git apply --directory=x`
+    paths = [path for text in diffs for path in PATCHED.findall(text)]
+    return [os.path.join(folder, path) for path in paths]
 
 
 def _judge_text(
-    words: list[str], here: str | None, guard: Guard, depth: int, shell: bool
+    text: str, run: Run, guard: Guard, depth: int, folder: str = ""
 ) -> None:
-    """The quoted commands in a segment (`bash -c '...'`, S4 #4). What a shell runs is
-    read as that shell reads it, and judged in the folder it runs in too (BUG-424)."""
-    names = {Path(w).name for w in words}  # `shell`: one may read what echo prints
-    runs = not reads_only(words) and bool(
-        names & RUNNERS
-        or (shell and names & {"echo", "printf"})
-        or ("env" in names and any(w.startswith(ENV_SPLITS) for w in words))
-    )
-    direct = runs and Path((launched(words) or [""])[0]).name in RUNNERS
-    moved = here != guard.cwd and TARGET.search(here or "")  # `cd .git/hooks`
-    if moved:  # `ls "$(rm -f pre-push)"`: it runs there (S4 re #1)
-        for inner in {m[0] or m[1] for w in words for m in SUBSTITUTION.findall(w)}:
-            _judge_shell(inner, guard, here, depth + 1)
-    for word in words:
-        text = shell_words(word) if runs and re.search(r"\$'|\{", word) else word
-        if not re.search(r"\s" + (r"|[<>;&|]\S" if runs else ""), text):
-            continue  # one word; `bash -c '>pre-push'` is a command (S4 #1)
-        for base in {guard.cwd, here} if runs else {guard.cwd}:
-            inside = base == here and moved
-            globbed = direct and GLOB.search(text)  # `bash -c 'cd .gi?; rm h*/p*'`
-            if inside or globbed or TARGET.search(text):
-                _judge_shell(text, guard, base, depth + 1)
+    state: State = run.state.inside(handed_on(run.env))
+    state.folders = [os.path.join(here, folder) for here in run.folders]
+    for inner in walk(text, state):
+        judge_run(inner, guard, depth + 1)
 
 
-def _judge_shell(command: str, guard: Guard, base: str | None, depth: int = 0) -> None:
-    """`base`: the folder the command starts in, None when it cannot be known."""
-    found = lex(command)
-    segments = [words for words, _ in found]
-    given = TARGET.search(command) and redefines(command, READERS | {"sed", "git"})
-    if given and any(_calls(words, end, given) for words, end in found):
-        raise Refused("it redefines a command that only reads")  # BUG-424 F24
-    grouped = [lasts for _, lasts in found]  # a cd that may not last (run-7 #16)
-    strict = list(walk(segments, base, grouped))
-    places = {here for _, here in strict if here} or {guard.cwd}
-    if acts_on_found(command, {"pre-push", *SETTINGS_NAMES}, places):
-        raise Refused(
-            "it finds a settings file or the pre-push guard and may change it"
-        )
-    _judge_segments(segments, strict + handed(found, strict), command, guard, depth)
-    done = [strict]
-    stayed = list(walk(segments, base, grouped, bare=True))
-    if stayed not in done:  # a `cd` in a block or a condition may not have run (S5)
-        _judge_segments(segments, stayed, command, guard, depth)
-        done.append(stayed)
-    if base is not None:  # the same call, each `cd` followed as a shell does (D7)
-        for follow in (reached, unmoved):  # `unmoved`: a `cd` that did not run (G8)
-            placed = follow(segments, base, grouped)
-            if placed not in done:
-                fed = placed + handed(found, placed)
-                _judge_segments(segments, fed, command, guard, depth)
-            done.append(placed)
+def _judge_program(name: str, run: Run, guard: Guard, depth: int) -> None:
+    own = texts(run)
+    loaded = [(text, []) for main, _ in own for text in imported(main, run)]
+    for text, given in own + loaded:
+        # `t / "x"` with an unexplained `t` is most often a temporary folder
+        paths, fill = changed(text, name, given, run)
+        paths = [path for path in paths if not UNSEEN.search(path)]
+        for here in run.folders:
+            _judge_paths(paths, here, guard)
+        for command, folder, at in started(text, name):
+            for whole in fill(command, at):
+                _judge_text(whole, run, guard, depth, folder)
 
 
-def _calls(words: list[str], end, names: set[str]) -> bool:
-    """Runs one of `names`, or gives it to `eval`. `diff() {` defines it, `diff(a)` is
-    another language: code written to a file is no redefinition (S4 #3)."""
-    rest = launched(words)
-    while rest and rest[0] in KEYWORDS:
-        rest = launched(rest[1:])
-    if not rest or (end.token.startswith("(") and len(rest) == 1):
-        return False
-    if rest[0] in RUNNERS:
-        return any(names & set(w.split()) for w in rest[1:])
-    return Path(rest[0]).name in names
+# --- git -----------------------------------------------------------------------------
+
+CONFIG_VALUES = {"--file": "f", "--type": "t", "--blob": "b", "--default": "d"}
+CONFIG_VALUES.update({"--comment": "c", "--value": "v", "--url": "u"})
+READS = {"--get", "--get-all", "--get-regexp", "--get-urlmatch", "--list", "-l"}
+READ_VERBS = {"get", "list"}
+UNSETS = {"--unset", "--unset-all", "--remove-section", "--rename-section"}
+VERBS = {"set", "unset", "remove-section", "rename-section"}
+EVERY = {"--global", "--system"}
 
 
-def _judge_segments(
-    segments: list, placed: list, command: str, guard: Guard, depth: int
-) -> None:
-    markets = guard.markets()
-    # `| sudo sh` too
-    shell = any(Path((launched(w) or [""])[0]).name in SHELLS for w in segments)
-    targeted = bool(TARGET.search(assigned(segments)))  # `h=.git/hooks` (lead 2)
-    for words, here in placed:
-        if depth < 3:
-            _judge_text(words, here, guard, depth, shell)
-        if plugin_off(words, markets):
-            raise Refused("it disables, uninstalls or re-points the cu plugin")
-        if here is None:
-            _unknown(words, "after a cd the guard cannot follow")
-            continue
-        program = inline_program(words)
-        inside = ".claude" in program or _holds_settings(Path(here), guard)
-        if "settings" in program and inside:
-            raise Refused("an inline program names a Claude settings file")
-        if reads_only(words):
-            continue
-        if quiet(words):  # BUG-419: `f=<cache>` runs nothing; a settings value counts
-            _judge_settings_words(words, command, here, guard, set(range(len(words))))
-            continue
-        if any("$" in w or "`" in w for w in words):
-            if targeted:
-                raise Refused(
-                    "it writes to a path built from a variable naming a settings file "
-                    "or the pre-push guard"
-                )
-            _unknown(words, "to a path the shell builds later")
-        _judge_settings_words(words, command, here, guard)
-    for owner in {guard, *_owners(placed, guard)}:
-        if owner.kind:
-            _judge_hook(command, placed, owner)
-
-
-def _plain(command: str, words: list[str]) -> bool:
-    """Nothing else in the call runs, renames or primes the program (S5 delta)."""
-    found, runs_text = call_facts(command)
-    if any(map(ASSIGNMENT.match, words)) or found - {tuple(words)}:
-        return False  # each fact is computed once per call (S5 delta #2)
-    return not runs_text
-
-
-def _judge_settings_words(
-    words: list[str], command: str, here: str, guard: Guard, runs: set | None = None
-) -> None:
-    if runs is None:  # BUG-419 AC2: a cache file run or read is no write
-        runs = run_positions(words) if _plain(command, words) else set()
-    skip = tested(words)
-    named = any(
-        _named_settings(w, here, guard)
-        or (i not in runs and _names(w, "cache", here, guard))
-        for i, w in enumerate(words)
-        if i not in skip
-    )
-    if named or (".claude" in command and set(words) & set(SETTINGS_NAMES)):
-        raise Refused("it writes Claude settings or plugin files that can enable cu")
-    if copies_over(words, guard.homes, here):  # run-7 #3, S7 delta #6
-        raise Refused("it copies or moves a .claude folder over the settings")
-
-
-@lru_cache(maxsize=64)
-def _guard_of(home: str) -> Guard:
-    """One per repository and call: each starts several git processes (S4 #5)."""
-    return Guard(home)
-
-
-def _owners(placed: list, guard: Guard) -> set[Guard]:
-    """The repositories a command reaches besides its own (run-6 #5): a path it
-    names (absolute or relative), the folder a `cd` moves to, a `git -C` folder."""
-    places = set()
-    for words, here in placed:
-        base = here or guard.cwd
-        places.add(Path(base))
-        after_c = [words[i + 1] for i, w in enumerate(words[:-1]) if w == "-C"]
-        places |= {Path(base, os.path.expanduser(w)) for w in after_c}
-        places |= {p for w in after_c if GLOB.search(w) for p in _globbed(w, base)}
-        named = [w for w in words if "/" in w and TARGET.search(w)]
-        places |= {Path(base, os.path.expanduser(w)) for w in named}
-        if not reads_only(words):
-            places |= {p for w in named if GLOB.search(w) for p in _globbed(w, base)}
-    homes = {home_of(str(p)) for p in places} - {Path(guard.cwd)}
-    return {_guard_of(str(h)) for h in homes}
-
-
-def _globbed(word: str, base: str) -> set[Path]:
-    """What `*/.git/hooks/pre-push` names from above the repositories (BUG-428 G12)."""
-    wild = sum(bool(GLOB.search(part)) for part in word.split("/"))
-    found = expanded(os.path.expanduser(word), base, GLOB_MOST + 1) if wild < 5 else ()
-    if wild >= 5 or len(found) > GLOB_MOST:  # a deep pattern would search the disk
-        raise Refused("it writes to more guarded paths than the guard can follow")
-    return {Path(f) for f in found}
-
-
-def _judge_hook(command: str, placed: list, guard: Guard) -> None:
-    if UNINSTALL.search(command):
-        raise Refused("it uninstalls the cu pre-push guard")
-    names = {p.name for p in guard.folders if p.name.startswith(".")}  # .git, .husky
-    for words, here in placed:
-        editor = any(w.startswith(("GIT_EDITOR=", "EDITOR=")) for w in words)
-        if editor and "config" in words:
-            raise Refused("it edits git config in an editor the guard cannot see")
-        git_config_writes(words, bool(guard.runner))
-        program = inline_program(words)
-        if (
-            "pre-push" in program
-            or "hookspath" in program
-            or ("hooks" in program and (".git" in program or "husky" in program))
-        ):
-            raise Refused("an inline program names the cu pre-push guard")
-        if here is None or reads_only(words):  # not `quiet`: `h=<hook>` (S5 delta #2)
-            continue
-        skip = tested(words)
-        words = [w for i, w in enumerate(words) if i not in skip]
-        if any(Path(w.rstrip("/")).name in names for w in words[1:]):
-            raise Refused("it copies or moves over a folder that holds the cu guard")
-        if any(
-            _names(w, "configs", here, guard) or w.endswith(".gitconfig") for w in words
-        ):
+def _judge_git(git: Git, guard: Guard) -> None:
+    git, store = placed(git)
+    words = git_written(git)
+    _judge_paths(words, git.here, guard)
+    owners = owners_of([store], guard)[-1:]
+    for owner in owners:
+        _judge_paths(pathspecs(git, words, owner), git.here, owner)
+    if git.sub == "clean":
+        if any(cleans(git, runner) for owner in owners for runner in owner.runner):
             raise Refused(
-                "it writes git's config, which can move the cu pre-push guard"
+                "`git clean` removes ignored files, and with them a cu git hook"
             )
-        hooked = any(_names(w, "deep", here, guard) for w in words)
-        if hooked or any(_names(w, "folders", here, guard, deep=False) for w in words):
-            raise Refused("it changes or removes the cu pre-push guard")
+        if any(cleans_settings(git, owner) for owner in owners):
+            raise Refused("`git clean` removes the settings that switch cu on")
+    if git.sub == "config":
+        files = read_options(git.args, "ft", CONFIG_VALUES).get("f", [])
+        files = [os.path.join(git.here, os.path.expanduser(f)) for f in files]
+        owners += owners_of([os.path.normpath(file) for file in files], guard)[1:]
+        _judge_config(git, [guard, *owners] if EVERY & set(git.args) else owners)
+
+
+def _judge_config(git: Git, owners: list[Guard]) -> None:
+    if not any(owner.files for owner in owners):
+        return
+    given = read_options(git.args, "ft", CONFIG_VALUES)
+    words = given[""]
+    at = git.args.index(words[0]) if words else len(git.args)
+    before, after = set(git.args[:at]), git.args[at + 1 :]
+    if "f" in given:  # a file that is not git's own moves nothing
+        file = given["f"][-1]
+        if not any(guarded(file, git.here, owner) == CONFIG for owner in owners):
+            return
+    if READS & before or words[:1] and words[0] in READ_VERBS:
+        return
+    if {"-e", "--edit"} & before or words == ["edit"]:
+        raise Refused(f"it opens {CONFIG}, in an editor")
+    if words[:1] and words[0] in VERBS:
+        key = "".join(words[1:2])
+    else:
+        key = words[0] if after or words and UNSETS & before else ""
+    if HOOK_KEY.match(key) or key.lower() in SECTIONS:
+        raise Refused(f"it changes `{key[:SHOWN]}` in {CONFIG}")
+
+
+# --- the plugin ----------------------------------------------------------------------
+
+OFF = {"disable", "uninstall", "remove", "rm"}
+SOURCED = {"install", "i", "update"}  # cu from elsewhere, or another version
+ALL = re.compile(r"--all|-[A-Za-z]*a[A-Za-z]*")
+RUNTIMES = {"node", "bun", "deno"}
+
+
+def _judge_plugin(words: list[str], guard: Guard) -> None:
+    """`claude plugin disable cu`, by any name that `claude` is started by."""
+    at = next((i for i, w in enumerate(words) if w in ("plugin", "plugins")), 0)
+    claude = "claude" in words[0].lower() or name_of(words[0]) in RUNTIMES
+    if not at or not claude or {"--help", "-h"} & set(words):
+        return
+    after = read_options(words[at + 1 :], "s", {"--scope": "s"})[""]
+    verb, names = "".join(after[:1]), after[1:]
+    if verb == "marketplace":
+        sub, names = "".join(names[:1]), names[1:]
+        if sub == "add":
+            raise Refused("it adds a marketplace, which can replace the one of cu")
+        every = sub == "update" and not names  # without a name: all of them
+        if sub in ("remove", "rm", "update") and (
+            every or set(names) & guard.markets()
+        ):
+            raise Refused("it changes the marketplace that cu comes from")
+        return
+    named = any(map(CU_KEY.match, names))
+    if verb in OFF and (named or any(map(ALL.fullmatch, words[at + 1 :]))):
+        raise Refused("it disables or uninstalls the cu plugin")
+    if verb in SOURCED and named:
+        raise Refused("it installs the cu plugin again, or another version of it")
+
+
+def _judge_installer(words: list[str]) -> None:
+    at = next((i for i, w in enumerate(words) if Path(w).name in INSTALLER), None)
+    if at is None or "uninstall" not in words[at + 1 :]:
+        return
+    finds = name_of(words[0]) == "find" and "-exec" in words
+    if at == 0 or finds or re.match(r"python|py$|uv|sh$|bash$", name_of(words[0])):
+        raise Refused("it uninstalls the cu pre-push and commit-msg hooks")

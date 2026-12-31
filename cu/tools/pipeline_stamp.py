@@ -56,8 +56,9 @@ def reset(story_id: str, stage: str, fields: dict) -> tuple[dict, dict]:
     kept["evidence_digest"] = evidence_digest(items)
     new = {"status": "pending", "completed_at": "", "commit": ""}
     new["attempts"] = int(fields.get("attempts") or 1) + 1
-    if fields.get("reviewed_commit"):  # the next review names its own
-        new["reviewed_commit"] = ""
+    for key in ("reviewed_commit", "test_run", "battery_commit"):
+        if fields.get(key):  # the next attempt names its own
+            new[key] = ""
     return edits(story_id, stage, fields, new), kept
 
 

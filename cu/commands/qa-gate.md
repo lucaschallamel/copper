@@ -32,10 +32,14 @@ Run the four gates **in order**. Stop at the first failure unless the user speci
 ### Gate 1: Python Test Suite
 
 ```bash
-uv run pytest tests/ --tb=short -q
+npm run ci:local:limited
 ```
 
-**What it checks**: All unit and functional tests under `tests/`.
+A project without it runs `uv run pytest tests/ --tb=short -q`.
+
+**What it checks**: The limited run: every gate, and the tests that cover the files changed against
+the default branch. It names what it did not run; the full battery runs at S10. At S6, record which
+run this was: `test_run: limited`, or `test_run: full` for the whole suite.
 
 **On failure**:
 
@@ -50,7 +54,7 @@ uv run pytest tests/ --tb=short -q
 quality_gates:
   test_suite:
     status: pass|fail
-    evidence: 'uv run pytest tests/ --tb=short -q : X passed, Y failed'
+    evidence: 'npm run ci:local:limited : X passed, Y failed; not run: Z test files'
 ```
 
 ---
@@ -117,8 +121,8 @@ quality_gates:
 uv run python ${CLAUDE_PLUGIN_ROOT}/skills/backlog-management/scripts/user-story-validator.py docs-copper/roadmap/backlog/
 ```
 
-On Claude Code with the `cu` plugin, run `cu-rules validate story` instead: the cu self guard
-refuses an interpreter run on the plugin's own copy.
+On Claude Code with the `cu` plugin, run `cu-rules validate story` instead: it finds the plugin's
+own copy of the script.
 
 **What it checks**: All backlog story files conform to the user-story template (frontmatter fields,
 Progress updates block, body structure).
@@ -181,8 +185,8 @@ When called from cu-pipe S6_TEST_QUALITY_VERIFY:
 
 ```yaml
 verified_claims:
-  - claim: 'Framework pytest suite passes'
-    command: 'uv run pytest tests/ --tb=short -q'
+  - claim: 'The tests that cover the change pass (limited run)'
+    command: 'npm run ci:local:limited'
     expected: 'exit_code=0'
     actual: 'exit_code=0'
     exit_code: 0

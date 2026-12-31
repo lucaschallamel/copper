@@ -42,8 +42,7 @@ Resolve the transcript path FIRST. Never run the script with an empty argument:
 3. Otherwise, pick the newest unprocessed file under `_voice-memos/` (one with no sibling
    `_formatted.md`).
 
-Then run the formatter with the Bash tool, alone in its call. On Claude Code run it as a program:
-the cu self guard refuses an interpreter given a file of the plugin.
+Then run the formatter with the Bash tool, alone in its call. On Claude Code run it as a program.
 
 ```bash
 ${CLAUDE_PLUGIN_ROOT}/tools/format_transcript.py "<resolved-input>" --sentences 5

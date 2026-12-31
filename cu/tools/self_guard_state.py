@@ -1,10 +1,11 @@
 """What the cu self guard protects in one place (TD-208): the settings files, the
-plugin cache, the cu `pre-push` guard and git's config that move it. Split by job
-from `self_guard.py` at S5. Standard library only.
+plugin cache, the cu `pre-push` and `commit-msg` hooks and git's config that move them.
+Split by job from `self_guard.py` at S5. Standard library only.
 """
 
 from __future__ import annotations
 
+import itertools
 import os
 import shutil
 import subprocess
@@ -12,15 +13,17 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import guard_install  # noqa: E402  (siblings in tools/, shipped beside this file)
+import commit_guard  # noqa: E402  (siblings in tools/, shipped beside this file)
+import guard_install  # noqa: E402
 from self_guard_rules import (  # noqa: E402
+    CU_KEY,
     SETTINGS_NAMES,
     config_lines,
     load_json,
     read_text,
 )
-from self_guard_shell import CU_KEY  # noqa: E402
 
+MOST_FILES = 1000  # of the installed cu plugin, all its versions together
 GIT_TIMEOUT = 5  # seconds per git call; the hook entry allows 15
 
 
@@ -60,6 +63,9 @@ def home_of(where: str) -> Path:
 class Guard:
     """What this repository and user have that a call may switch off."""
 
+    _installed: set[Path] | None = None
+    _between: set[Path] | None = None
+
     def __init__(self, cwd: str) -> None:
         self.cwd = cwd
         roots = {Path(cwd)}
@@ -68,13 +74,16 @@ class Guard:
             roots.add(Path(top))
         config = os.environ.get("CLAUDE_CONFIG_DIR") or str(Path.home() / ".claude")
         found = {r / ".claude" / n for r in roots for n in SETTINGS_NAMES}
-        self.settings = {p.resolve() for p in found | {Path(config) / "settings.json"}}
+        found.add(Path(config) / "settings.json")
+        self.settings = found | {p.resolve() for p in found}  # a link, and its file
         self.homes = {p.parent for p in self.settings}  # `rm -rf .claude` (lead 4)
         self.homes.add((Path.home() / ".claude").resolve())
         above = (Path(cwd).resolve(), *Path(cwd).resolve().parents)  # a non-git project
         self.homes |= {p / ".claude" for p in above if (p / ".claude").is_dir()}
         self.cache = {(Path(config) / "plugins").resolve()}  # the installed guard
-        self.kind, self.hook, self.files, self.configs = "", None, set(), set()
+        self.kind, self.files, self.configs = "", set(), set()  # `kind`: of `pre-push`
+        self.second: set[Path] = set()  # what the `commit-msg` hook needs (US-433)
+        self.calls: dict[Path, set[str]] = {}  # a user's own hook, our scripts in it
         self.runner: set[Path] = set()  # a hook manager's generated folder (husky's _)
         self.folders: set[Path] = set()  # removing or disarming one disarms the hook
         rel = run_git(["rev-parse", "--git-path", "hooks/pre-push"], cwd)
@@ -85,22 +94,21 @@ class Guard:
                 return
         link = Path(os.path.abspath(Path(cwd, rel)))  # a symlinked hook keeps its place
         stub = link.resolve()
-        user = guard_install.delegating_hook(stub, strict=False)
+        own = guard_install.delegating_hook
+        user = own(link, strict=False) or own(stub, strict=False)
         if guard_install.MARKER in (read_text(stub) or ""):
-            self.kind, self.hook, self.files = "own", stub, {stub, link}
+            self.kind, self.files = "own", {stub, link}
         elif user is not None:
-            opened, user = user, user.resolve()  # a link: git opens it (US-426 S5)
-            saved = {p.parent / guard_install.DELEGATE for p in (opened, user)}
-            self.kind, self.hook = "delegated", user
-            self.files = {stub, opened, user} | saved
-        else:
+            self.kind = "delegated"
+            self.files = {stub, link} | self._through(user, guard_install.DELEGATE)
+        second = self._commit_hook(link.with_name(commit_guard.NAME))
+        self.second -= self.files  # one file may serve both hooks
+        self.files |= self.second
+        if not self.files:
             return
         xdg = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-        if self.kind == "delegated" and stub.parent.name == "_":
-            self.runner = {stub.parent}  # husky v9's generated runner folder
-            bins = stub.parent.parent.parent / "node_modules" / ".bin"  # run-6 #18
-            self.files |= {Path(xdg, "husky", "init.sh")}
-            self.files |= {bins / tool for tool in ("sh", "git", "tr", "dirname")}
+        if "delegated" in (self.kind, second) and stub.parent.name == "_":
+            self._husky(stub.parent, Path(xdg, "husky", "init.sh"))
         gitdir = Path(cwd, common).resolve()
         here = Path(cwd, run_git(["rev-parse", "--git-dir"], cwd) or common).resolve()
         pointers = {here / "commondir", here / "gitdir", gitdir / "commondir"}  # #16
@@ -122,6 +130,35 @@ class Guard:
             {p.resolve() for p in [*places, gitdir / "config", *trees]}
         )
 
+    def _husky(self, runner: Path, start: Path) -> None:
+        """What husky v9 runs before a hook: its generated folder, its start file, and
+        the programs that `node_modules/.bin` can put in the way."""
+        self.runner = {runner}
+        bins = runner.parent.parent / "node_modules" / ".bin"  # run-6 #18
+        self.files |= {start} | {bins / t for t in ("sh", "git", "tr", "dirname")}
+        if self.second:
+            self.second |= {bins / tool for tool in ("grep", "sed")}
+            self.files |= self.second
+
+    def _through(self, hook: Path, script: str) -> set[Path]:
+        """The files of a user's own hook that calls our script, saved beside it."""
+        real = hook.resolve()  # a link: git opens its file (US-426 S5)
+        self.calls.setdefault(real, set()).add(script)
+        return {hook, real, hook.parent / script, real.parent / script}
+
+    def _commit_hook(self, link: Path) -> str:
+        """The cu `commit-msg` hook, also one that somebody edited: how it is there."""
+        stub = link.resolve()
+        if commit_guard.MARKER in (read_text(stub) or ""):
+            self.second = {stub, link}
+            return "own"
+        own = commit_guard.delegating_hook  # our script may lie beside the link
+        user = own(link) or own(stub)
+        if user is None:
+            return ""
+        self.second = {stub, link} | self._through(user, commit_guard.DELEGATE)
+        return "delegated"
+
     @staticmethod
     def _broken_git(cwd: str) -> tuple[str | None, str | None]:
         """Where the hook is when git cannot read the repository: the nearest
@@ -142,6 +179,33 @@ class Guard:
                 )
                 return str(base / "pre-push"), str(gitdir)
         return None, None
+
+    def plugin_files(self) -> set[Path]:
+        """The installed files of the cu plugin that its guards run from (S4 #2)."""
+        if self._installed is None:
+            found = (
+                path
+                for cache in self.cache
+                for folder in ("tools", "hooks", "bin")
+                for path in cache.glob(f"cache/*/cu/*/{folder}/*")
+                if path.suffix != ".pyc" and path.is_file()
+            )
+            self._installed = set(itertools.islice(found, MOST_FILES))
+        return self._installed
+
+    def plugin_folders(self) -> set[Path]:
+        """Those between the cache and its files: `rm -rf` of one takes them."""
+        if self._between is None:
+            above = {folder for path in self.plugin_files() for folder in path.parents}
+            self._between = {
+                f for f in above if any(c in f.parents for c in self.cache)
+            }
+        return self._between
+
+    def enables(self, path: Path) -> bool:
+        """This settings file switches cu on."""
+        plugins = self._plugins(path).items()
+        return any(CU_KEY.match(key) and value is True for key, value in plugins)
 
     def markets(self) -> set[str]:
         """The marketplaces cu is enabled from: removing one removes cu with it."""

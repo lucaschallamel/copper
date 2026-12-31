@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import warnings
 from pathlib import Path
 
 # last: no file here shadows a standard module (TD-209)
@@ -61,6 +62,7 @@ def judge(raw: str) -> str | None:
 
 
 def main() -> int:
+    warnings.simplefilter("ignore")  # `ast` warns on "\d" in a program it reads
     reason = judge(sys.stdin.read())
     if reason is None:
         return 0

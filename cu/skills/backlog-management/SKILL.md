@@ -1,8 +1,8 @@
 ---
 name: backlog-management
 description: Create, review, and validate backlog items using structured templates and story-type guidance. Provides the user story template, eight story-type guidance files, and three Python validation scripts as skill resources, plus a story-type selection guide for choosing the right backlog item format. Use when authoring user stories, epics, bugs, technical debt items, security items, spikes, CI items, or risk actions.
-version: 1.3.0
-last_updated: '2026-12-28'
+version: 1.3.1
+last_updated: '2026-12-30'
 maintained_by: Lucas Challamel
 applies_to: 'Primary: any agent or command creating or reviewing backlog items | Secondary: sprint planning, backlog grooming, story kickoffs'
 ---
@@ -320,8 +320,7 @@ quality rules on backlog items and are invoked by both the local test suite and 
 
 On Claude Code with the `cu` plugin, run the validators from the project root by name:
 `cu-rules validate story [<story-id>]`, `cu-rules validate epic [<epic-id>]`,
-`cu-rules validate kanban`. The cu self guard refuses an interpreter run on the plugin's own copy of
-a script.
+`cu-rules validate kanban`. It finds the plugin's own copy of each script.
 
 ### Exit Codes
 

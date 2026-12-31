@@ -21,6 +21,10 @@ ARITHMETIC = re.compile(r"\$?\(\((?:[^()]|\([^()]*\))*\)\)")
 ANSI = re.compile(r"(?:[^'\\]|\\.)*", re.DOTALL)
 TICKS = re.compile(r"`((?:[^`\\]|\\.)*)", re.DOTALL)
 ESCAPES = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", "'": "'", '"': '"'}
+CODES = re.compile(
+    r"\\(?:x([0-9A-Fa-f]{1,2})|u([0-9A-Fa-f]{1,4})|U([0-9A-Fa-f]{1,8})|([0-7]{1,3})|(.))",
+    re.DOTALL,
+)
 NO_WORDS = re.compile(r"[ \t]*\)")
 BEFORE_CASE = {"then", "do", "else", "{", "!"}
 BEFORE_SUM = BEFORE_CASE | {"if", "elif", "while", "until"}  # before `((x))`
@@ -56,6 +60,7 @@ class Reader:
         self.level = self.low = self.cases = 0
         self.pattern = False  # a `case` waits for its pattern: `)` ends that
         self.open = False  # a `${` without an end: no other is looked for
+        self.body = False  # a heredoc's: a `\"` stays as it is
         self.now, self.waiting = Command(), []  # heredocs whose body is still to come
 
     def read(self) -> list[Command]:
@@ -100,7 +105,7 @@ class Reader:
         done.level = self.level
         if operator == "(" and done.words:
             done.function = NO_WORDS.match(self.text, self.i) is not None
-        if done.words or done.writes or done.inner:
+        if done.words or done.writes or done.inner or done.reads:
             self.found.append(done)
             done.low, self.low = self.low, self.level
             piped = done if operator in ("|", "|&") else None
@@ -135,7 +140,9 @@ class Reader:
         while self.text[self.i : self.i + 1] in (" ", "\t"):
             self.i += 1
         if self.text.startswith("(", self.i):  # `<(...)`, `>(...)`
-            self._substitution(self.i + 1)
+            mark = self._substitution(self.i + 1)
+            if self.now.reads == "":  # `read f < <(...)`
+                self.now.reads, self.now.fed = None, mark
             return
         start = self.i
         target = self._word()
@@ -171,8 +178,8 @@ class Reader:
             command.fed = "\n".join(lines)
             if not quoted:  # the shell runs a body's `$(...)`
                 body = Reader(command.fed)
-                body._quoted(None)
-                command.inner += body.now.inner
+                body.body, body.now.inner = True, command.inner
+                command.fed = body._quoted(None)
         self.waiting = []
 
     def _word(self) -> str:
@@ -229,7 +236,8 @@ class Reader:
         if text[i] == "\\":
             self.i += 2
             after = text[i + 1 : i + 2]
-            kept = quoted and after not in ('"', "\\", "$", "`", "\n")
+            ends = ("\\", "$", "`", "\n") + (() if self.body else ('"',))
+            kept = quoted and after not in ends
             return "\\" + after if kept else after.replace("\n", "")
         if text[i] == "`":
             return self._backticks()
@@ -276,9 +284,16 @@ class Reader:
         self.i = body.end() + 1
 
         def plain(m: re.Match) -> str:
-            return chr(int(m[1], 16)) if m[1] else ESCAPES.get(m[2], m[2])
+            if m[5]:
+                return ESCAPES.get(m[5], m[5])
+            # octal, of which the shell keeps one byte, or hexadecimal
+            code = int(m[4], 8) & 0xFF if m[4] else int(m[1] or m[2] or m[3], 16)
+            # `?`: a text cannot hold it, or this reader keeps it for itself
+            held = code > 0x10FFFF or 0xD800 <= code < 0xE000
+            return "?" if held or chr(code) in VAR + END else chr(code)
 
-        return re.sub(r"\\(?:x([0-9A-Fa-f]{1,2})|(.))", plain, body[0], flags=re.DOTALL)
+        # the shell ends the text at a null character
+        return CODES.sub(plain, body[0]).partition("\0")[0]
 
 
 def commands(text: str) -> list[Command]:

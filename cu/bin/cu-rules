@@ -24,12 +24,12 @@ run() {  # the script under the first Python 3.8+ found; 127 when there is none
 run_isolated() {  # the guards: a fixed interpreter before PATH, isolated (TD-208)
   for py in /usr/bin/python3 /usr/local/bin/python3 /opt/homebrew/bin/python3 python3 python; do
     if command -v "$py" >/dev/null 2>&1 && "$py" -I -c "$ok" 2>/dev/null; then
-      "$py" -I "$script"
+      "$py" -I "$script" "$@"
       return
     fi
   done
   if command -v py >/dev/null 2>&1 && py -3 -I -c "$ok" 2>/dev/null; then
-    py -3 -I "$script"
+    py -3 -I "$script" "$@"
     return
   fi
   return 127
@@ -153,6 +153,7 @@ if [ "$1" = self-guard ]; then
     *[pP][lL][uU][gG][iI][nN]* | *[sS][eE][tT][tT][iI][nN][gG][sS]* | \
       *[hH][oO][oO][kK]* | *[hH][uU][sS][kK][yY]* | *[cC][oO][nN][fF][iI][gG]* | \
       *[pP][rR][eE]-[pP][uU][sS][hH]* | *[gG][uU][aA][rR][dD]_[iI][nN][sS][tT]* | \
+      *[cC][oO][mM][mM][iI][tT]-[mM][sS][gG]* | \
       *.[gG][iI][tT]* | *.[cC][lL][aA][uU][dD][eE]* | \
       *'*'* | *'?'* | *'['* | *'{'* | \
       *[gG][iI][tT]*[cC][lL][eE][aA][nN]* | *'`'* | *"\$'"* | \
@@ -173,7 +174,7 @@ if [ "$1" = self-guard ]; then
   fi
   case "$rc" in 0 | 2) exit "$rc" ;; esac
   msg="cu self guard: refused: the guard could not run (no Python 3.8+, or it failed)"
-  msg="$msg and this call names the cu plugin, a settings file or the pre-push guard,"
+  msg="$msg and this call names the cu plugin, a settings file or a cu git hook,"
   msg="$msg or is PowerShell, which may build such a path"
   msg="$msg (the call: $text). The agent never switches off its own guards; run it"
   printf '%s\n' "$msg yourself, in your own terminal." >&2  # AC3, verbatim (S7)
@@ -183,6 +184,39 @@ if [ "$1" = guard-state ]; then
   script="$here/../tools/guard_state.py"
   run_isolated
   exit $?
+fi
+if [ "$1" = signatures ]; then
+  script="$here/../tools/ai_signatures.py"
+  shift
+  run_isolated "$@"
+  rc=$?
+  if [ "$rc" -eq 127 ]; then
+    echo "cu-rules signatures: not checked: no Python 3.8+ found" >&2
+  fi
+  exit "$rc"
+fi
+if [ "$1" = message-guard ]; then
+  script="$here/../tools/message_guard.py"
+  input= nl='
+'
+  while IFS= read -r line || [ -n "$line" ]; do input="$input$line$nl"; done
+  cmd=${input#*'"command":'}
+  cmd=${cmd%%'"description":'*}
+  case "$cmd" in *gh[!a-zA-Z0-9]* | *glab*) ;; *) exit 0 ;; esac
+  case "$cmd" in
+    # `project` holds `pr`
+    *pr* | *mr* | *issue* | *release* | *api* | *incident* | *discussion*) ;;
+    *) exit 0 ;;
+  esac
+  rc=1
+  if [ -f "$script" ]; then
+    printf '%s' "$input" | run_isolated
+    rc=$?
+  fi
+  case "$rc" in 0 | 2) exit "$rc" ;; esac
+  echo "cu message guard: this text was NOT checked for AI signatures: the guard" \
+    "could not run (no Python 3.8+, or it failed)" >&2
+  exit 1
 fi
 if [ "$1" = validate ] || [ "$1" = pipeline ]; then
   mode=$1

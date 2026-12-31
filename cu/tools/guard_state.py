@@ -23,12 +23,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import self_guard_state  # noqa: E402
-from self_guard_rules import (  # noqa: E402  (siblings)
+from self_guard_rules import (  # noqa: E402
+    CU_KEY,
     SETTINGS_NAMES,
     _reject,
     _wrong_type,
 )
-from self_guard_shell import CU_KEY  # noqa: E402
 from self_guard_state import GIT_TIMEOUT, Guard, git_program  # noqa: E402
 
 # git's own files: they can break the repository, but their text is no hook's
@@ -140,13 +140,14 @@ def settings_state(files: list[Path]) -> dict:
 
 def hook_state(cwd: Path, guard: Guard) -> tuple[dict, set[Path]]:
     """Whether git runs the guard, the files that decide it, and what else to watch."""
-    others = guard.files | guard.configs
+    needed = guard.files - guard.second  # not the `commit-msg` hook's (US-433 AC11)
+    others = needed | guard.configs
     rel = run_git(["rev-parse", "--git-path", "hooks/pre-push"], str(cwd))
     if rel is None:  # no repository, or one git cannot read: it pushes nothing
         above = {folder / ".git" for folder in (cwd, *cwd.parents)}  # one may come
         return {"on": False, "files": {}}, others | above
     link = Path(os.path.abspath(Path(cwd, rel)))
-    texts = {p for p in guard.files if p.name not in POINTERS} | {link}
+    texts = {p for p in needed if p.name not in POINTERS} | {link}
     texts |= {folder / "h" for folder in guard.runner}  # what husky's stub reads
     runs = bool(guard.kind) and os.access(link, os.X_OK)  # git skips it otherwise
     files = {str(p): digest(p) for p in sorted(texts)}

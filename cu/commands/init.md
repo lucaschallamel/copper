@@ -206,6 +206,24 @@ OpenCode, also update the `filesystem` MCP server args in `opencode.jsonc` with 
 folder path and any code directories mentioned; on Claude Code, skip that file. If proxy/VPN issues
 are reported, add them to a "Known Constraints" subsection.
 
+### Claude Code only : credit lines
+
+By default Claude Code adds a co-author line, a "Generated with" line and a session link to commits
+and pull requests. Rule 02 forbids them. Show the user this setting, and ask as one question whether
+to add it to their user settings (`$CLAUDE_CONFIG_DIR/settings.json` when that variable is set, else
+`~/.claude/settings.json`) :
+
+```json
+{ "attribution": { "commit": "", "pr": "", "sessionUrl": false } }
+```
+
+- **Only on a yes** : read the file, save a copy beside it with `cp -p` (the file can hold tokens,
+  so the copy must keep its permissions), then change the `attribution` key alone and keep every
+  other setting. Create the file if it is absent.
+- **If `attribution` already has another value** : show it, and replace it only if the user says so.
+- **If the file is not valid JSON** : change nothing and tell the user.
+- **On a no** : change nothing, and say that Rule 02 still applies.
+
 ---
 
 ## Step 5 : Accessibility & Workflow _(optional section)_
@@ -356,7 +374,8 @@ After all updates are made :
 ## Quick Setup Mode
 
 If the user chose quick setup in Step 0b, ask them to provide all key information in one message.
-Parse their input and populate all files. Then jump to Step 7 (symlinks) and Step 8 (verification).
+Parse their input and populate all files. On Claude Code, ask the credit lines question of Step 4.
+Then jump to Step 7 (symlinks) and Step 8 (verification).
 
 **Template for quick setup :**
 

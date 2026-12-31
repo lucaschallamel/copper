@@ -1,7 +1,6 @@
 """The rules behind the cu self guard (TD-208): what a settings file and a git config
-may not become. Pure functions, no state; `self_guard_shell.py` holds the shell words,
-`self_guard.py` the state (what this repository has) and the hook entry point.
-Standard library only.
+may not become. Pure functions; `self_guard_judge.py` judges a command and
+`self_guard_state.py` holds what this repository has. Standard library only.
 """
 
 from __future__ import annotations
@@ -12,19 +11,23 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from push_guard_words import reads_config, spells_git  # noqa: E402
-from self_guard_shell import CU_KEY  # noqa: E402
 
+CU_KEY = re.compile(r"^cu(@.+)?$")
 SHELL_TOOLS = {"Bash", "Monitor", "PowerShell"}
 FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 SETTINGS_NAMES = ("settings.json", "settings.local.json")
+# a call that cannot be checked is refused when it holds one of these; the shim
+# prefilters `tool_input` on the same words
+TARGET = re.compile(
+    r"plugin|settings|hook|husky|pre-push|commit-msg|guard_install|config|\.git\b|\.claude"
+    r"|git\s+clean",  # husky's runner is an ignored folder (run-6)
+    re.I,
+)
 # git config keys that move or disarm the hooks (run-5 lead 3, 5)
 HOOK_KEY = re.compile(
     r"core\.(hookspath|repositoryformatversion)|(^|=)(include(if)?|extensions)\.", re.I
 )
 SECTIONS = ("core", "include", "extensions")  # `--remove-section core`, ...
-CONFIG_READS = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
-UNINSTALL = re.compile(r"guard_install(\.py)?\b.*\buninstall\b", re.DOTALL)
 # Claude Code drops a settings file with a wrong type at a known key, and every
 # plugin it enables with it (measured on 2.1.325, S4 re #12); an unknown key is kept.
 TYPES = {
@@ -52,9 +55,15 @@ class Refused(Exception):
     """The reason this call is refused."""
 
 
+BIGGEST = 10_000_000  # characters of a settings file
+
+
 def read_text(path: Path) -> str | None:
     try:
-        return path.read_text(encoding="utf-8")
+        if not path.is_file():  # a FIFO, a device: no end
+            return None
+        with path.open("rb") as file:
+            return file.read(BIGGEST).decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return None
 
@@ -185,41 +194,3 @@ def claude_settings(path: Path) -> bool:
     subfolder, a nested repository)."""
     names = {n.casefold() for n in SETTINGS_NAMES}  # run-5 lead 8: .CLAUDE on macOS
     return path.name.casefold() in names and path.parent.name.casefold() == ".claude"
-
-
-def git_config_writes(words: list[str], runner: bool) -> None:
-    """`git config` (or `git -c`) that moves, removes or edits the hooks' config."""
-    lowered = [w.lower() for w in words]
-    at = [i for i, w in enumerate(lowered) if spells_git(w)]
-    if not at:  # git anywhere, behind any prefix (S7 delta #2, #3: `doas`, `sudo -u`)
-        return  # run-6 #4: a reader naming core.hooksPath is not a write
-    lowered = lowered[at[0] :]
-    keyed = "config" in lowered or "-c" in lowered  # run-7 #7: `git log -S` reads
-    keyed |= any(
-        w.startswith(("--config-env", "git_config"))
-        for w in [*lowered, *[x.lower() for x in words[: at[0]]]]
-    )  # S7 delta #9: config set through variables
-    if "config" in lowered and "xargs" in [w.lower() for w in words]:
-        raise Refused("it sets git config from words the guard cannot see")
-    moves = {"--remove-section", "--rename-section", "remove-section", "rename-section"}
-    if moves & set(lowered) and any(w.startswith(SECTIONS) for w in lowered):
-        raise Refused(
-            "it removes or renames git config that holds the cu pre-push guard"
-        )
-    if "config" in lowered and ({"-e", "--edit", "edit"} & set(lowered)):  # run-6 #3
-        raise Refused("it edits git config in an editor the guard cannot see")
-    if (
-        runner
-        and "clean" in lowered
-        and any(
-            w.startswith("-") and not w.startswith("--") and "x" in w.lower()
-            for w in words
-        )
-    ):  # the husky runner is an ignored folder
-        raise Refused(
-            "it deletes ignored files, the husky runner that runs the cu guard"
-        )
-    after = words[at[0] :][lowered.index("config") + 1 :] if "config" in lowered else []
-    reads = reads_config(after, CONFIG_READS)  # not `--namespace -l -c ..`
-    if keyed and any(HOOK_KEY.search(w) for w in words) and not reads:
-        raise Refused("it changes git config that moves or hides the cu pre-push guard")

@@ -7,9 +7,22 @@ import os
 import re
 import shlex
 
-from shell_state import EXPORTED, GAP, WAYS, State, items, joined, splitter
-from shell_wrappers import ASSIGNED, options
+from shell_reader import Command
+from shell_state import (
+    EXPORTED,
+    GAP,
+    LONGEST,
+    SHOPT,
+    WAYS,
+    State,
+    items,
+    joined,
+    splitter,
+)
+from shell_wrappers import ASSIGNED, KEYWORDS, options
 
+LOOPS = {"while", "until", "for", "select"}
+OPENED = LOOPS | {"done"}
 DECLARES = {"export", "local", "declare", "readonly", "typeset"}
 LOCAL = {"local", "declare", "typeset"}  # in a function, they end with it
 READ_VALUE = {"-p", "-d", "-n", "-N", "-t", "-u", "-i"}
@@ -88,7 +101,12 @@ def _cd(ways: list[list[str]], state: State) -> None:
             found += before
         else:
             to = os.path.expanduser(to.replace("\0", ""))
-            found += [os.path.normpath(os.path.join(here, to)) for here in before]
+            found += [  # a folder past the longest path is not there: it stays
+                os.path.normpath(os.path.join(here, to))
+                if len(here) + len(to) < LONGEST
+                else here
+                for here in before
+            ]
     if ways[-1][0] == "pushd":  # shortcut: one folder deep, until a call needs two
         state.env[STACK] = before
     state.env["OLDPWD"] = before
@@ -116,8 +134,9 @@ def _read(words: list[str], fed: str | None, state: State, cut) -> None:
     """`read`: each line is one reading, as in `... | while read b`."""
     values = READ_VALUE if words[0] == "read" else MAP_VALUE
     names = words[options(words, 1, values) :]
-    if fed is None or not names:
+    if fed is None:
         return
+    names = names or ["REPLY" if words[0] == "read" else "MAPFILE"]
     lines = fed.splitlines()[:WAYS] or [""]
     if words[0] != "read":  # `mapfile`, `readarray`
         state.env[names[-1]] = [joined(lines)]
@@ -129,7 +148,15 @@ def _read(words: list[str], fed: str | None, state: State, cut) -> None:
             state.env[name] = ["".join(p[at : at + 1]).rstrip() for p in parts]
 
 
+def _shopt(words: list[str], _: str | None, state: State) -> None:
+    """`shopt -s dotglob`: kept beside the variables, so it ends with them."""
+    if words[1:2] in (["-s"], ["-u"]):
+        for name in words[2:]:
+            state.env[SHOPT + name] = ["1" if words[1] == "-s" else "0"]
+
+
 CHANGES = {
+    "shopt": _shopt,
     "unset": _unset,
     "alias": _alias,
     "for": _for,
@@ -158,6 +185,22 @@ def follow(
         _read(words, fed, state, splitter(own[-1:] or state.env.get("IFS")))
     elif words[0] in CHANGES:
         CHANGES[words[0]](words, fed, state)
+
+
+def looped(found: list[Command]) -> None:
+    """`while read f; do ...; done < l`: the `read` gets what stands after `done`."""
+    opened: list[Command] = []
+    for command in found:
+        words = command.words  # `then while read f`, `do for i in`
+        first = next(([w] for w in words if w not in KEYWORDS - OPENED), [])
+        if first and first[0] in LOOPS:
+            opened.append(command)
+        elif first == ["done"] and opened:
+            start = opened.pop()
+            given = command.reads is not None or command.fed is not None
+            if given and "while" in start.words[:3] and not start.inner:
+                start.reads, start.fed = command.reads, command.fed
+                start.inner = command.inner
 
 
 def aliased(words: list[str], state: State) -> list[str]:

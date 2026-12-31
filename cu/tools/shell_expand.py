@@ -9,6 +9,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from shell_follow import follow
 from shell_params import BRANCH, FORM, asked_in, changed, chosen
 from shell_reader import END, VAR, Command, commands
 from shell_state import BIG, GAP, PER_WORK, WAYS, State, items, joined, splitter
@@ -21,6 +22,8 @@ CHOOSES = {"[", "[[", "((", "test", "true", "false", ":", "cd", "case", "esac", 
 QUIET = {"-q", "--quiet", "--silent", "-v"}  # `grep -q`, `command -v`
 NEXT_CASE = {";;", ";&", ";;&"}
 TOP = ["git", "rev-parse", "--show-toplevel"]
+# a NUL ends a name for `xargs -0`, as a line does; `\033` is another character
+ESCAPE = re.compile(r"\\(?:(t)|0(?![0-7]))")
 
 
 def _filled(text: str, state: State) -> list[str]:
@@ -186,6 +189,8 @@ def _said(inner: list[Command], state: State) -> list[str]:
     asked = _branch(inner, state)
     if asked:
         return asked
+    if any(command.words[:1] == ["cd"] for command in inner):
+        state = state.inside()  # `$(cd d && pwd)`: the `cd` ends with it
     piped = {id(command.source) for command in inner}
     said: list[list[str]] = []
     every: list[str] = []
@@ -201,7 +206,10 @@ def _said(inner: list[Command], state: State) -> list[str]:
             said.append(known)
         elif not known and (not silent or ways[0][:1] == ["cd"]):
             unknown.append(shown)
-        sure = sure and not (silent and ways[0])
+        if ways[0][:1] == ["cd"]:
+            follow([([], way) for way in ways], None, state)
+        # `a || b` prints one of the two, not both
+        sure = sure and command.operator != "||" and not (silent and ways[0])
         before = shown
         every.append(shown)
     if said and all(text.startswith("cd") for text in unknown):
@@ -221,7 +229,16 @@ def _texts(command: Command, ways: list[list[str]], state: State) -> list[str]:
     return list(dict.fromkeys(t.strip("\n") for t in texts if t is not None))
 
 
+def top_of(folder: str) -> str | None:
+    """The top folder of the repository that the folder lies in."""
+    here = Path(folder)
+    tops = (p for p in (here, *here.parents) if (p / ".git").exists())
+    return next((str(top) for top in tops), None)
+
+
 def _prints(command: Command, words: list[str], state: State) -> str | None:
+    if not words and command.reads is not None:  # `$(< f)`
+        return fed(command, state)
     if words[:1] in (["cat"], ["tee"]):
         reads = words[1:] if words[0] == "cat" else []
         if len(reads) > 1:
@@ -230,16 +247,16 @@ def _prints(command: Command, words: list[str], state: State) -> str | None:
     if words[:1] == ["pwd"]:
         return state.here
     if words == TOP:
-        here = Path(state.here)
-        tops = (p for p in (here, *here.parents) if (p / ".git").exists())
-        return next((str(top) for top in tops), None)
+        return top_of(state.here)
     if words[:1] not in (["echo"], ["printf"]):
-        return None
+        return state.prints and state.prints(state, words, fed(command, state))
     if words[0] == "printf":
         text = _formatted(words[2 if words[1:2] == ["--"] else 1 :])
     else:
         flags = 1 + (re.fullmatch(r"-[neE]+", " ".join(words[1:2])) is not None)
         text = " ".join(words[flags:])
+    if words[0] == "printf" or "e" in "".join(words[1:flags]):
+        text = ESCAPE.sub(lambda at: "\t" if at[1] else "\n", text)
     return text.replace("\\n", "\n")
 
 
@@ -256,20 +273,27 @@ def _formatted(words: list[str]) -> str:
     return "".join(parts)
 
 
-def printed(command: Command | None, state: State) -> str | None:
+def printed(command: Command, state: State) -> str | None:
     """What an `echo`, a `printf` or a `cat` of text known here prints."""
-    if command is None:
-        return None
     return _prints(command, unwrap(ways_of(command, state)[0])[1], state)
 
 
-def fed(command: Command, state: State) -> str | None:
-    """What the command reads: a heredoc, a here-string, a file, a pipe."""
+def feds(command: Command, state: State) -> list[str | None]:
+    """What the command reads, in each reading: a heredoc, a here-string, a file, a
+    pipe. Never empty."""
     if command.reads is not None:
-        name = expand(command.reads, state, command.inner)[0]
-        return state.files.get(state.path(name))
-    if command.fed is None:
-        return printed(command.source, state)
-    if VAR in command.fed:  # `<<< "$B"`
-        return expand(command.fed, state, command.inner)[0]
-    return command.fed
+        names = expand(command.reads, state, command.inner)
+        found = [state.files.get(state.path(name)) for name in names]
+    elif command.fed is not None:  # `<<< "$B"`
+        held = VAR in command.fed
+        found = expand(command.fed, state, command.inner) if held else [command.fed]
+    elif command.source is None:
+        return [None]
+    else:
+        ways = [unwrap(way)[1] for way in ways_of(command.source, state)]
+        found = [_prints(command.source, words, state) for words in ways]
+    return list(dict.fromkeys(found)) or [None]
+
+
+def fed(command: Command, state: State) -> str | None:
+    return feds(command, state)[0]

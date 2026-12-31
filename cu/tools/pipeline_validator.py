@@ -237,6 +237,8 @@ POINT_IN_TIME_CHECKS = frozenset(
         "security_review",
         "reviewed_commits",
         "merge_approval",
+        "test_run",
+        "battery_commit",
     }
 )
 
@@ -268,7 +270,12 @@ STAGE_EVIDENCE_RULES: dict[str, dict[str, Any]] = {
     },
     "S6_TEST_QUALITY_VERIFY": {
         "description": "Quality gates all pass; verified_claims non-empty",
-        "checks": ["evidence_has_pass_fail", "quality_gates_pass", "commit_holds_work"],
+        "checks": [
+            "evidence_has_pass_fail",
+            "quality_gates_pass",
+            "test_run",
+            "commit_holds_work",
+        ],
     },
     "S7_CRITICAL_REVIEW": {
         "description": "DoD verification with definitive status for every criterion",
@@ -304,12 +311,13 @@ STAGE_EVIDENCE_RULES: dict[str, dict[str, Any]] = {
     # Recorded as redundancy, not claimed as independent coverage.
     "S10_MERGE": {
         # US-399: the description lists what the checks do, no more.
-        "description": "Evidence present; story Done; reviewed commits in the merged head; merge approval and PR URL recorded (form, not proof)",
+        "description": "Evidence present; story Done; reviewed commits in the merged head; merge approval, PR URL and tested commit recorded (form, not proof)",
         "checks": [
             "evidence_non_empty",
             "story_status_done",
             "reviewed_commits",
             "merge_approval",
+            "battery_commit",
         ],
     },
     # Legacy stage names (pre-S9/S10 split)
@@ -1818,6 +1826,57 @@ def _check_merge_approval(root, story_id, stage, yaml_data, stage_data, result):
     )
 
 
+# TD-246 D22: a story runs the full battery once, at S10. From this start date on, S6
+# names the run it holds and S10 the commit the full battery passed on.
+TEST_RUN_SINCE = "2026-12-31"
+TEST_RUNS = ("limited", "full")
+
+
+def _predates_test_run(yaml_data, value, name, result) -> bool:
+    """An older record without the fact: said as a warning, not as a check that did not
+    run, which would stop `complete` on a story already under way."""
+    started = _started(_mapping(yaml_data))
+    if value or not started or started >= TEST_RUN_SINCE:
+        return False
+    text = f"not checked: {name} (record started {started}, before {TEST_RUN_SINCE})"
+    result.warnings.append(text)
+    return True
+
+
+def _check_test_run(root, story_id, stage, yaml_data, stage_data, result):
+    value = _mapping(stage_data).get("test_run")
+    if _predates_test_run(yaml_data, value, "test_run", result):
+        return
+    good = value in TEST_RUNS
+    message = (
+        f"S6 holds the {value} run"
+        if good
+        else (
+            f"test_run is {value!r}: record which run S6 holds, {' or '.join(TEST_RUNS)}"
+        )
+    )
+    result.add("test_run", good, message)
+
+
+def _check_battery_commit(root, story_id, stage, yaml_data, stage_data, result):
+    """The commit is recorded by the agent: compared with the head, not proven."""
+    stage_data = _mapping(stage_data)
+    value = str(stage_data.get("battery_commit") or "")
+    if _predates_test_run(yaml_data, value, "battery_commit", result):
+        return
+    head = str(stage_data.get("pr_head") or "")
+    good = bool(_SHA.fullmatch(value)) and value == head
+    message = (
+        f"the full battery is recorded on pr_head {head[:12]}"
+        if good
+        else (
+            f"battery_commit {value!r} is not pr_head {head!r}: run the full battery on"
+            " the head to be merged and record its 40-character commit"
+        )
+    )
+    result.add("battery_commit", good, message)
+
+
 def _security_audit_dir() -> Path:
     """The vendored skill beside this tools folder (kit source, hosts, plugin)."""
     return Path(__file__).resolve().parent.parent / "skills" / "security-audit"
@@ -2066,6 +2125,8 @@ _CHECK_DISPATCH = {
     "story_status_done": _check_story_status_done,
     "reviewed_commits": _check_reviewed_commits,
     "merge_approval": _check_merge_approval,
+    "test_run": _check_test_run,
+    "battery_commit": _check_battery_commit,
     "security_review": _check_security_review,
 }
 

@@ -1,82 +1,111 @@
-"""The self guard's reading of a shell tool's call, PowerShell too, before its words."""
+"""What a call in an inline program gives back: a function of the program, `os.listdir`,
+`open("l").read()`, one key of a dictionary (US-428).
+
+`self_guard_values.py` reads the expressions around them."""
 
 from __future__ import annotations
 
+import itertools
+import os
 import re
+from collections.abc import Iterator
 
-from push_guard_text import EXPANSION, shell_words
-from self_guard_rules import Refused
+from self_guard_known import Names, split
 
-# the words a call must hold to be judged; the shim prefilters `tool_input` on the same
-TARGET = re.compile(
-    r"plugin|settings|hook|husky|pre-push|guard_install|config|\.git\b|\.claude"
-    r"|git\s+clean",  # husky's runner is an ignored folder (run-6)
-    re.I,
-)
-# TD-237 D11, the PowerShell tool: the bash reading cannot see its writers
-# (`Remove-Item`, `Set-Content`, `ri`, `sc`, `ni`), so a call naming a target passes
-# only when every command in it is one of these readers and nothing is redirected
-PS_READERS = {"get-content", "gc", "cat", "type", "select-string", "sls"}
-PS_READERS |= {"get-childitem", "gci", "ls", "dir", "test-path"}
-PS_SPLIT = re.compile(r"[;|&\n(){}]")
-# S4 #1: text PowerShell assembles into a name or a path the reading cannot see
-# (`ri ('.g'+'it/ho'+'oks/pre-'+'push')`); the push guard holds the same pattern
-PS_ASSEMBLED = re.compile(
-    r"""['"]\s*\+|\+\s*['"]|-join\b|\[char\]|::(?:create|concat|new)\b"""
-    r"""|['"]\s*-(?:f|replace)\s|(?:^|[\s;|(])[&.]\s*[($]"""
-    r"""|\$[\w:]+\$|\w\$\(|\$\(\s*['"]""",  # "$a$b", com$(...), $("mit") (S4 r2 F4)
-    re.IGNORECASE,
-)
-PS_TARGET = re.compile(  # D11's targets, not TARGET's every word (`config`, `plugin`)
-    r"plugins/cache|settings(\.local)?\.json|\.git\b|hookspath|\.husky|pre-push"
-    r"|guard_install|\.claude/",
-    re.I,
-)
+EVERY = ("iterdir", "listdir", "readdirSync", "scandir", "children")  # what it holds
+LISTED = ("listdir", "readdirSync", "scandir", "children")  # of the folder given to it
+READS = (".read", ".readline", ".read_text")
+STDIN = ("input", "sys.stdin", "sys.stdin.read", "sys.stdin.readline", "STDIN.read")
+HERE = ("cwd", "getcwd", "pwd")
+TEMPORARY = ("mkdtemp", "mkdtempSync", "gettempdir", "TemporaryDirectory", "tmpdir")
+REACH = 2000  # characters read of one expression
+WAYS = 32  # values one expression may have
+PARAMETER = re.compile(r"\$?\{(\w+)\}|\$(\w+)")  # what is left of an unknown name
 
 
-def judge_powershell(command: str) -> None:
-    """Refuse a PowerShell call naming a guard target unless it only reads (D11)."""
-    if ">" in command:  # a redirect writes, `Out-File` is not a reader either
-        raise Refused("it writes with PowerShell, which the guard cannot read")
-    for segment in PS_SPLIT.split(command):
-        words = segment.split()
-        if words and words[0].lower() not in PS_READERS:
-            raise Refused(f"it runs `{words[0]}` with PowerShell on a guarded path")
+class Calls(Names):
+    """`Values` adds `_read`, `_part` and `_named`."""
+
+    def _default(self, token: re.Match, deep: int) -> tuple[list[str], int]:
+        """`environ.get("CFG", ".claude/x")`: what the call sets, else the default."""
+        values, at, sign = self._read(token.end() + 1, deep + 1)
+        while sign == ",":
+            _, at, sign = self._read(at, deep + 1)
+        said = self._part(token, [""], deep)
+        known = token["home"] or not said[0].startswith("$")
+        return said if known or values == [""] else values, at
+
+    def _returned(self, name: str, at: int, deep: int) -> list[str]:
+        """What a function of the program gives back for the words at `at`."""
+        hidden, now = self.hidden, self.now
+        told = self.tells(name, at, deep + 1)
+        self.hidden = hidden | told.keys()
+        found = [v for place in self.returns[name] for v in self.at(place, deep + 1)]
+        self.hidden, self.now = hidden, now
+        return [w for v in found[:WAYS] for w in named_ways(v, told)][:WAYS]
+
+    def _entry(self, base: str, key: str, deep: int) -> list[str] | None:
+        """The value of one key of `{"settings": ".claude/x"}`, or of a list."""
+        held = self.known.get(base)
+        if not isinstance(held, int) or base in self.hidden:
+            return None
+        if key.isdecimal():
+            items = self.items(held, deep + 1)
+            return items[int(key) :][:1] or None
+        near = self.text[held : held + REACH]
+        if near[:1] != "{":
+            return None
+        plain = re.escape(key)
+        found = re.search(rf"(?<![\w$])['\"]?{plain}['\"]?\s*(?::|=>)\s*", near)
+        return self.at(held + found.end(), deep + 1) if found else None
+
+    def _listed(self, token: re.Match, deep: int) -> tuple[list[str], int] | None:
+        """`os.listdir(d)`: each name in `d`, not `d`; and where the call ends."""
+        last = token["call"].rpartition(".")[2]
+        if last not in LISTED:
+            return None
+        values, at, sign = self._read(token.end(), deep + 1)
+        if values == [""]:  # `d.children()`
+            return None
+        while sign == ",":  # `readdirSync(d, {withFileTypes: true})`
+            _, at, sign = self._read(at, deep + 1)
+        names = [f"{value}/*" for value in values] if last == "scandir" else ["*"]
+        return names, at
+
+    def _called(self, call: str, ways: list[str], deep: int) -> list[str] | None:
+        last = call.rpartition(".")[2]
+        if call in STDIN:
+            return self._fed()
+        if call in READS:  # `open("l").read()`
+            ways[:] = [(self.held(way) or way).strip() for way in ways]
+            return None
+        if last == "with_name":  # `p.with_name("x")`: beside `p`
+            held = self._method(call, None, deep) or ways
+            ways[:] = [os.path.join(os.path.dirname(way), "") for way in held]
+            return None
+        if last in TEMPORARY:
+            return ["$" + last]
+        if last in HERE:
+            return ["."]
+        return self._method(call, ["*"] if last in EVERY else None, deep)
+
+    def _fed(self) -> list[str]:
+        """The lines that the program reads."""
+        return (self.place.fed or "").split("\n")[:WAYS] if self.place.fed else ["$in"]
+
+    def _method(self, call: str, adds: list[str] | None, deep: int):
+        """`p.joinpath(`: the value of `p` comes first."""
+        base, rest = split(call)
+        if not rest or not (base in self.known or base in self.hidden):
+            return adds
+        held = self._named(call.lstrip("$@").rpartition(".")[0], deep)
+        return [f"{h}/*" for h in held] if adds else held
 
 
-def read_powershell(command: str) -> str | None:
-    """PowerShell text with `/` paths and its backtick escapes dropped; None when it
-    names a D11 target and only reads (judged here), refused when it may write."""
-    command = command.replace("\\", "/")  # S5 #4: Windows paths
-    command = re.sub(r"`(.)", r"\1", command, flags=re.DOTALL)  # ``.g`it`` (D11)
-    if PS_ASSEMBLED.search(command):
-        raise Refused("it builds a name or path with PowerShell, which it cannot read")
-    if not PS_TARGET.search(command):
-        return command
-    judge_powershell(command)
-    return None
-
-
-SHELL_MAX = 100_000  # characters: about 3 s to read since TD-237 S5 (lexed once)
-LONG_TARGET = re.compile(  # PS_TARGET, plus the TARGET words a bash write may use
-    PS_TARGET.pattern + r"|\.claude\b|git\s+(?:clean|config)|\bhooks\b", re.I
-)
-READ = re.compile(r"[*?\[{]")  # the bash judge also reads a glob or brace (S5)
-
-
-def read_call(tool: str, command: str) -> str | None:
-    """The command to judge; a call too long to read in time is refused unread."""
-    # shortcut: refuses a call over 100 KB the guard would read; stream to lift it
-    read = TARGET.search(command) or LONG_TARGET.search(command) or READ.search(command)
-    if len(command) > SHELL_MAX and read:
-        raise Refused("it is too long for the guard to read in time; split it up")
-    if tool == "PowerShell":
-        return read_powershell(command)
-    try:  # `rm $'\x2e\x67...'` spells the hook in ANSI-C (TD-237 S5 delta #1)
-        text = shell_words(command, braces=False)
-    except ValueError:
-        raise Refused("the shell reads it in a way the guard cannot") from None
-    joined = TARGET.findall(EXPANSION.sub("", text))  # `.gi$()t` runs as .git (run-22)
-    if len(joined) > len(TARGET.findall(text)):
-        raise Refused("an expansion the shell empties joins a name it guards")
-    return text
+def named_ways(path: str, known: dict[str, list[str]]) -> Iterator[str]:
+    """The path with each value of the names left in it."""
+    names = [name for name, values in known.items() if values]
+    ways = itertools.product(*(known[name] for name in names))
+    for way in itertools.islice(ways, WAYS):
+        held = dict(zip(names, way))
+        yield PARAMETER.sub(lambda m: held.get(m[1] or m[2], m[0]), path)

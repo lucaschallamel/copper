@@ -207,7 +207,7 @@ const compare = async ($, now, changed, when) => {
   const plain = lost.map(name => (/^cu(@[\w.-]{1,64})?$/.test(name) ? name : 'cu@(odd name)'))
   const fact = `the settings no longer enable ${plain.join(', ')}`
   await mark('cu', lost.length > 0, back, fact, among(now.settings))
-  const off = 'disableAllHooks switches off every hook, both cu guards among them'
+  const off = 'disableAllHooks switches off every hook, the cu guards among them'
   await mark('hooks', was.hooks && !now.hooks, now.hooks, off, among(now.settings))
   kept.now = now
 }

@@ -127,7 +127,6 @@ breaks a contract, MINOR adds a capability, PATCH fixes.
    - `published, not built`, `deprecated, still needed`, `deprecated, last of its marketplace`: stop
      and report; each needs its own change (a deprecation release, the dependant changed, or a
      marketplace emptied by hand) before this release.
-3. `npm run ci:local` exits 0 (exit 2 means a gate could not run: not a pass).
 
 ## Phase 4: Release PR (GATE 1)
 
@@ -139,10 +138,16 @@ stop for approval (it covers the commit, the push and the PR). Then commit
 (`chore(release): bump framework to vX.Y.Z`) and run `uv run python -m deploy.kit.sign_kits --check`
 on the commit: the commit hook formats Markdown, and a signed file it changed no longer verifies. On
 failure, stop: the user re-signs, the commit is amended, `sign_kits --check` runs again, and
-`git show --stat HEAD` is shown for a fresh approval before anything is pushed. Push the release
-branch (`git push -u origin release/vX.Y.Z`) and open the PR with the battery result and the Phase 0
-acceptances (sha and reason each) in its body (`/cu:mr-create`). Ask for the merge only once the
-PR's checks are green; merge only on the user's explicit approval, as a merge commit, on the
+`git show --stat HEAD` is shown for a fresh approval before anything is pushed. Then run
+`npm run ci:local` on that commit: only exit 0 is a pass (exit 2: it could not check the commit, for
+example a file is not committed). On anything else, stop and report, push nothing. A mistake in the
+release files alone: correct it, run Phase 3 again, amend the commit, then `sign_kits --check`, a
+fresh approval and the battery again. Any other fix never goes into the release commit (no review
+covers it, and Phase 5 refuses it for a shipped file): it goes through its own PR, and the release
+starts again at Phase 0, once the user agrees to delete the unpushed release branch. Push the
+release branch (`git push -u origin release/vX.Y.Z`) and open the PR with the battery result and the
+Phase 0 acceptances (sha and reason each) in its body (`/cu:mr-create`). Ask for the merge only once
+the PR's checks are green; merge only on the user's explicit approval, as a merge commit, on the
 platform.
 
 ## Phase 5: Tag the merge commit (GATE 2)

@@ -11,6 +11,7 @@ import re
 import shlex
 from collections.abc import Iterator
 
+from push_guard_folder import folder_of
 from push_guard_values import (
     LOOP,
     REACH,
@@ -22,7 +23,6 @@ from push_guard_values import (
     held,
     note_loop,
     readings,
-    text_of,
 )
 
 PROGRAMS = re.compile(r"(python[\d.]*|node|perl|ruby|deno|bun|php|[gmn]?awk)")
@@ -63,26 +63,27 @@ SEVERAL = re.compile(r"[ \t]*((?:\w+[ \t]*,[ \t]*)+)\Z")  # `r, b = "origin", "m
 WORD = re.compile(rf"\s*(?:[fFrRbBuU]{{0,2}}(?:{STRING})|[\w.]+)")
 LAST = re.compile(r"[\])]?[ \t]*(?:[;\n#]|\Z)")
 NEAR = 200  # characters before a name in which the other ones stand
-FOLDER = re.compile(rf"\bcwd['\"]?\s*[=:]\s*({STRING}|[\w.]+)")
 ENTERS = re.compile(rf"\bchdir\s*\(\s*({STRING}|[\w.]+)", re.IGNORECASE)
 GIT = re.compile(r"\$\w*git(?!hub|lab)\w*", re.IGNORECASE)  # `[GIT_BIN, "push"]`
 CALLS = 1000  # calls read of one program: more take too long
 
 
-def started(text: str, name: str) -> Iterator[tuple[str, str]]:
-    """Each command that the program `name` starts, and the folder it is given."""
-    ticked = ((command, "") for command in _ticked(text)) if name in TICKED else ()
+def started(text: str, name: str) -> Iterator[tuple[str, str, int]]:
+    """Each command that the program `name` starts, the folder it is given, and where
+    it stands in the text."""
+    ticked = _ticked(text) if name in TICKED else ()
     found = _commands(text, name in BARE)
     return itertools.islice(itertools.chain(ticked, found), CALLS)
 
 
-def _ticked(text: str) -> Iterator[str]:
+def _ticked(text: str) -> Iterator[tuple[str, str, int]]:
     for part in TICKS.finditer(text):
         if part[0][0] not in "'\"\\":
-            yield part[1] or part[2] or part[3] or part[0][1:-1]
+            command = part[1] or part[2] or part[3] or part[0][1:-1]
+            yield command, "", part.start()
 
 
-def _commands(text: str, bare: bool) -> Iterator[tuple[str, str]]:
+def _commands(text: str, bare: bool) -> Iterator[tuple[str, str, int]]:
     known: Known = {SPENT: [0]}
     moves = [(m.start(), m[1]) for m in ENTERS.finditer(text)]
     for step in STEP.finditer(text):
@@ -93,7 +94,7 @@ def _commands(text: str, bare: bool) -> Iterator[tuple[str, str]]:
         elif step["open"] is not None or step["shell"] is not None or bare:
             entered = [name for start, name in moves if start < step.end()][-1:]
             for given, folder in _calls(text, step, dict(known), "".join(entered)):
-                yield _command(given), folder
+                yield _command(given), folder, step.start()
 
 
 def _name(step: re.Match, text: str, known: Known) -> None:
@@ -150,10 +151,9 @@ def _calls(
         words = held(named[1], text, now) if named else []
         if len(words) == 1 and " " not in words[0]:  # the program's name alone
             words = []
-        folder = FOLDER.search(text, at, stop)
         yield (
             words or given_from(text, at, depth, now),
-            text_of(folder[1] if folder else entered, text, now),
+            folder_of(text, at, stop, now, entered),
         )
 
 

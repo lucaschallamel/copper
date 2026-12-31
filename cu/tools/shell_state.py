@@ -14,6 +14,7 @@ from shell_reader import END, Command
 # between two words of a value, and before each item of a list; the reader leaves none
 # in a text
 GAP = END
+LONGEST = 4096  # characters: no system opens a longer path
 WAYS = 64  # values one word may take, from a `for`
 SHORT = 200  # characters of a value that a pattern is tried on
 BIG = 100_000  # characters of a filled-in word: `A=$A$A` doubles
@@ -23,7 +24,13 @@ WORK = 10_000
 PER_WORK = 100  # characters
 # before a name in `State.env`: programs see it. Kept there, so every copy has it
 EXPORTED = "export "
+SHOPT = "shopt "  # before an option of bash in `State.env`: it ends with its shell
 FOLDERS = 16  # folders that the text may stand in at one point
+
+
+def handed_on(env: dict[str, list[str]]) -> dict[str, list[str]]:
+    """What a new shell gets of `env`: the options of `shopt` stay behind."""
+    return {k: v for k, v in env.items() if not k.startswith(SHOPT)}
 
 
 @dataclass
@@ -45,6 +52,8 @@ class State:
     # a guard's own answer to a `$(...)` that asks for git's branch in a folder: each
     # branch it may be on now, "" for one that git does not tell
     branches: Callable[[State, str], list[str]] | None = None
+    # and what a program prints, given its words and what it reads; None: not known
+    prints: Callable[[State, list[str], str | None], str | None] | None = None
 
     @property
     def folders(self) -> list[str]:
@@ -76,6 +85,10 @@ class State:
             values = [v[:BIG] for v, size in zip(values, sizes) if size <= BIG]
         return values[:WAYS]
 
+    def _answers(self) -> dict:
+        kept = {"branches": self.branches, "prints": self.prints}
+        return {"places": self.places, **kept}
+
     def noted(self) -> list[dict]:
         return self.copied(self.notes)
 
@@ -83,7 +96,7 @@ class State:
         """For a subshell: its `cd` and variables end with it, its files do not."""
         now = dict(self.env if env is None else env)
         shared = (self.alias, self.files, self.notes, self.functions, self.calls)
-        kept = {"places": self.places, "branches": self.branches}
+        kept = self._answers()
         return State(self.here, now, *shared, **kept)
 
     def apart(self, env: dict | None = None) -> State:
@@ -92,12 +105,16 @@ class State:
         own = (dict(self.alias), dict(self.files), self.noted())
         now = dict(self.env if env is None else env)
         more = (self.functions, self.calls)
-        kept = {"places": self.places, "branches": self.branches}
+        kept = self._answers()
         return State(self.here, now, *own, *more, **kept)
 
     def path(self, name: str) -> str:
         name = name.replace("\0", "")  # `$'\x00'`: no path holds one
         return os.path.normpath(os.path.join(self.here, os.path.expanduser(name)))
+
+
+class Added(str):
+    """What the call adds to a file that it did not write: the disk holds the rest."""
 
 
 def joined(words: list[str]) -> str:

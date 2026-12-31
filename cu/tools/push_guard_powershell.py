@@ -31,6 +31,9 @@ STARTS = re.compile(
     re.IGNORECASE,
 )
 QUOTES = re.compile("[,'\"]")
+ESCAPES = {"n": "\n", "r": "\r", "t": "\t"}  # in a double-quoted string (US-433)
+# `; & "git" push`: it runs what follows; to the shell it would end a background list
+RUNS = re.compile(r"([;\n{(|][ \t\r\n]*)&(?!&)")
 LOOP = re.compile(r"\bforeach\s*\(\s*\$(\w+)\s+in\s+([^)]*)\)", re.IGNORECASE)
 
 
@@ -39,7 +42,8 @@ def _code(text: str) -> str:
     an assignment as a shell's, each `{ ... }` as commands of its own."""
     text = re.sub(r"`\r?\n", " ", text)
     text = re.sub(r"`(.)", r"\1", text).replace("\\", "/")
-    text = ASSIGN.sub(r"export \1=", RESULT.sub("", text))
+    text = RUNS.sub(r"\1", RESULT.sub("", text))  # also `$r = & git push`
+    text = ASSIGN.sub(r"export \1=", text)
     text = re.sub(
         r"(?<=\w),(?=\w)", " ", BLOCKS.sub(";", text)
     )  # `main,dev`: two words
@@ -57,7 +61,8 @@ def _string(part: re.Match) -> str:
         inner = part["text"].replace("\\", "/").replace('"', '\\"')
     else:
         inner = part["double"][1:-1].replace("\\", "/").replace('`"', '\\"')
-    return '"' + re.sub(r"`(.)", r"\1", inner.replace("`$", "\\$")) + '"'
+    inner = inner.replace("`$", "\\$")
+    return '"' + re.sub(r"`(.)", lambda m: ESCAPES.get(m[1], m[1]), inner) + '"'
 
 
 def as_shell(command: str) -> str:

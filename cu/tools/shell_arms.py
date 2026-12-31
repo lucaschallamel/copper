@@ -13,7 +13,6 @@ from shell_reader import Command
 from shell_state import WAYS, State
 from shell_wrappers import ASSIGNED, KEYWORDS
 
-CHAINS = {"&&", "||"}
 NEXT_CASE = {";;", ";&", ";;&"}
 # after `&&` and another program (`cd x && ...`) the next command is taken to run
 TESTS = {"[", "[[", "((", "test", "grep"}

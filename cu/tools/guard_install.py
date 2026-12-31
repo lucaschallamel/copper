@@ -11,16 +11,18 @@ OpenCode are tripwires that refuse earlier and explain.
 `install` writes `pre-push` where git looks for it (`git rev-parse --git-path
 hooks/pre-push`, shared by linked worktrees) and never overwrites: an existing hook,
 or `core.hooksPath` set by a hook manager (husky, lefthook), makes it refuse and
-print the hook to add there. `uninstall` removes only a file whose content is
-exactly what `install` writes. Standard library only. Exit codes: 0 done, 1 refused
-(left as it was), 2 usage or not a git repository.
+print the hook to add there, unless that hook already calls ours. `uninstall` removes
+only a file whose content is exactly what `install` writes. Standard library only. Exit
+codes: 0 done, 1 refused (left as it was), 2 usage or not a git repository.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 MARKER = "# cu pre-push guard (TD-206)"
@@ -54,8 +56,10 @@ done
 exit $status
 """
 USAGE = "usage: guard_install.py install | uninstall | status"
+COMMENT = re.compile(r"(?m)(?:^|(?<=\s))#.*")
 READ_LIMIT = 1 << 16  # a hook is a few lines; never read a planted large file whole
 DELEGATE = "cu-pre-push-guard"  # the file _refuse recommends beside the user's hook
+THROUGH = f"cu guard: installed through your own hook, which calls {DELEGATE}."
 
 
 def _git(args: list[str]) -> str | None:
@@ -73,7 +77,8 @@ def _hook_path() -> Path | None:
 
 def _managed() -> str | None:
     """Why the hook belongs to someone else, or None when it is free for us."""
-    if _git(["config", "--get", "core.hooksPath"]):
+    # set but empty counts too: git then looks for the hook in the root folder
+    if _git(["config", "--get", "core.hooksPath"]) is not None:
         return "core.hooksPath is set (a hook manager such as husky or lefthook)"
     return None
 
@@ -89,19 +94,24 @@ def _read(path: Path) -> str | None:
         return None
 
 
-def delegating_hook(path: Path, strict: bool = True) -> Path | None:
-    """The user's own hook that calls our script, saved beside it as _refuse
-    recommends: the hook git runs, or the `<dir>/<name>` a husky v9 stub in
-    `<dir>/_/` runs while that stub exists (TD-208 S4, S5). `strict`: the saved
-    script is ours byte for byte (what `status` reports); otherwise it carries our
-    marker (what the self guard protects: a CRLF copy still guards, run-5 lead 10)."""
+def hook_places(path: Path) -> list[Path]:
+    """The hook git runs, and the `<dir>/<name>` that a husky v9 stub in `<dir>/_/`
+    runs while that stub exists (TD-208 S4, S5)."""
     places = [path]
     if path.parent.name == "_" and path.is_file():  # git runs no hook without it (S5)
         places.append(path.parent.parent / path.name)
-    for place in places:
+    return places
+
+
+def delegating_hook(path: Path, strict: bool = True) -> Path | None:
+    """The user's own hook that calls our script, saved beside it as _refuse
+    recommends: one of its `hook_places`. `strict`: the saved script is ours byte for
+    byte (what `status` reports); otherwise it carries our marker (what the self guard
+    protects: a CRLF copy still guards, run-5 lead 10)."""
+    for place in hook_places(path):
         text, saved = _read(place), _read(place.parent / DELEGATE) or ""
         ours = saved == HOOK if strict else MARKER in saved
-        if text and DELEGATE in text and ours:
+        if text and DELEGATE in COMMENT.sub("", text) and ours:
             return place
     return None
 
@@ -124,6 +134,9 @@ def _refuse(reason: str) -> int:
 
 
 def install(path: Path) -> int:
+    if delegated(path):
+        print(f"{THROUGH} Nothing was changed.")
+        return 0
     managed = _managed()
     if managed:
         return _refuse(managed)
@@ -164,7 +177,7 @@ def status(path: Path) -> int:
     if text == HOOK:
         print(f"cu guard: installed at {path}.")
     elif delegated(path):
-        print(f"cu guard: installed through your own hook, which calls {DELEGATE}.")
+        print(THROUGH)
     elif text and MARKER in text:
         print(f"cu guard: installed at {path}, changed since install.")
     elif managed:
@@ -176,18 +189,34 @@ def status(path: Path) -> int:
     return 0
 
 
+def _done(action: Callable[[Path], int], path: Path) -> int:
+    try:
+        return action(path)
+    except OSError as exc:  # git ran; the hook's file or folder is the trouble
+        why = exc.strerror or type(exc).__name__
+        print(f"cu guard: {path.name} not done: {why}: {path}", file=sys.stderr)
+        return 2
+
+
 def main(argv: list[str]) -> int:
     action = argv[1].strip() if len(argv) == 2 else ""
     actions = {"install": install, "uninstall": uninstall, "status": status}
     if action not in actions:
         print(USAGE, file=sys.stderr)
         return 2
+    # A refusal prints a hook to save, with dashes that another encoding may lack.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     try:
         path = _hook_path()
         if path is None:
             print("cu guard: not a git repository.", file=sys.stderr)
             return 2
-        return actions[action](path)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import commit_guard  # US-433: the second hook, in a file of its own
+
+        # Both always run: one that fails must not keep the other out (D8).
+        second = getattr(commit_guard, action), path.with_name(commit_guard.NAME)
+        return max(_done(*run) for run in ((actions[action], path), second))
     except (OSError, subprocess.TimeoutExpired) as exc:  # no git, or git hung
         print(f"cu guard: git could not run ({type(exc).__name__}).", file=sys.stderr)
         return 2

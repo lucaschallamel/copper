@@ -35,7 +35,7 @@ WRAPPERS: dict[str, Shape] = {
     "timeout": ({"-s", "-k", "--signal", "--kill-after"}, 1),
     "gtimeout": ({"-s", "-k", "--signal", "--kill-after"}, 1),
     "flock": ({"-w", "-E", "--timeout", "--wait", "--conflict-exit-code"}, 1),
-    "npx": ({"-p", "--package"}, 0, CALL),
+    **{n: ({"-p", "--package"}, 0, CALL) for n in ("npx", "bunx")},
     "strace": (
         {"-a", "-b", "-e", "-E", "-I", "-o", "-O", "-p", "-P", "-s", "-S", "-u", "-X"},
         0,
@@ -100,10 +100,14 @@ PLACES: dict[str, set[str]] = {
 }
 
 
+SAME = {"gfind": "find", "fdfind": "fd"}  # Homebrew's name, and Debian's
+
+
 def name_of(word: str) -> str:
     """A program by its name: no folder, no `.exe`, in any case."""
     name = re.split(r"[/\\]", word)[-1].lower()
-    return name[:-4] if name.endswith(".exe") else name
+    name = name[:-4] if name.endswith(".exe") else name
+    return SAME.get(name, name)
 
 
 def _value_at(word: str, takes: set[str]) -> int:

@@ -1,7 +1,7 @@
 ---
 title: 'Fresh-Context Review , who reviews at S4, S5 and S7, and what they may see'
-version: '1.1.1'
-last_updated: '2026-12-28'
+version: '1.1.2'
+last_updated: '2026-12-30'
 maintained_by: 'Lucas Challamel'
 ---
 
@@ -15,8 +15,9 @@ running any of them.
 followed the build inherits its framing and reads a gap as met; a reviewer that starts without the
 conversation sees only the files, so an unstated assumption shows.
 
-**Scope**: gates S4, S5 and S7, for every review profile (lightweight, standard, hardened). S6 is
-the battery and needs no reviewer. The rule also applies when a review command is called on its own.
+**Scope**: gates S4, S5 and S7, for every review profile (lightweight, standard, hardened). S6 is a
+test run, limited or full, and needs no reviewer. The rule also applies when a review command is
+called on its own.
 
 ## Who reviews
 

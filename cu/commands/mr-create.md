@@ -394,7 +394,7 @@ be left to one.
 Write the rendered description to a temp file:
 
 ```bash
-DESC_FILE=$(mktemp /tmp/mr-description-XXXXXX.md)
+DESC_FILE=$(mktemp /tmp/mr-description-XXXXXX)
 # Write description content to $DESC_FILE
 ```
 
@@ -430,6 +430,43 @@ mr_creation:
     warnings: []
 ```
 
+### AI Attribution Check
+
+The title and the description may not credit an AI model or its vendor (Rule 02, Commit Standards).
+Write the title to a second temp file with the file tool, not with `echo`: a shell would run the
+backticks and `$( )` of a title. Then run the check. It reads the one list that the hooks read too,
+so do not judge by eye.
+
+```bash
+TITLE_FILE=$(mktemp /tmp/mr-title-XXXXXX)
+# Write the title to $TITLE_FILE
+```
+
+Set both variables again in each shell call: they may not outlive the call that set them.
+
+On Claude Code with the `cu` plugin:
+
+```bash
+cu-rules signatures "$TITLE_FILE" "$DESC_FILE"
+```
+
+Elsewhere:
+
+```bash
+T=${CLAUDE_PLUGIN_ROOT}/tools/ai_signatures.py
+[ -f "$T" ] || T="$HOME/.config/opencode/tools/ai_signatures.py"
+python3 "$T" "$TITLE_FILE" "$DESC_FILE"
+```
+
+- **Exit 0**: no signature. Go on.
+- **Exit 1**: **BLOCK**. It names each line. Remove those lines and run it again. There is no
+  override.
+- **Any other exit**: the check did not run, or a file is missing or empty. Correct the file and run
+  it again. If it still fails, report it as `unverified`, never as a pass, and ask the user before
+  going on.
+
+Run the check again after every edit of either file, option B below included.
+
 ---
 
 ## Summary Report
@@ -446,6 +483,7 @@ After all gates pass and before the Hard Gate, display a structured summary:
   Gate 5 (Push Status):          PASS  [branch up to date with origin]
   Gate 6 (Idempotency):          PASS  [no open MR for this branch]
   Secret Scan:                   PASS  [no secrets or PII detected]
+  AI Attribution:                PASS  [no signature in title or description]
 
   Platform:       [GitLab | GitHub]
   Default Branch: [main | master | develop]
@@ -471,6 +509,7 @@ Commits:        [N commits]
 Draft:          [yes/no]
 
 Secret scan:    [PASS / WARN: N warnings listed below]
+AI attribution: [PASS / unverified: reason]
 
 Description preview:
 ---
@@ -485,8 +524,8 @@ Options:
 
 **Wait for user response**. Only proceed with option A or B.
 
-If option B: accept corrected title and/or description from the user, update the temp file, and
-re-present the summary.
+If option B: accept corrected title and/or description from the user, update the temp files, run the
+secret scan and the AI attribution check again, then re-present the summary.
 
 ---
 
@@ -496,8 +535,11 @@ Execute only after user confirmation (Hard Gate passed). Use the platform detect
 
 ### Critical: Safe Argument Passing
 
-**Both CLIs receive the description from a file to prevent shell injection.**
+**Both CLIs receive the title and the description from a file to prevent shell injection**, and so
+that what is published is what was checked.
 
+- **Title (both)**: Use `--title "$(cat "$TITLE_FILE")"`, never the title typed between double
+  quotes
 - **GitHub (`gh`)**: Use `--body-file "$DESC_FILE"` (native file-based input)
 - **GitLab (`glab`)**: Use `--description "$(cat "$DESC_FILE")"`. Although this uses shell
   substitution, the content originates from a controlled temp file (not user input), and the
@@ -508,7 +550,7 @@ Execute only after user confirmation (Hard Gate passed). Use the platform detect
 
 ```bash
 glab mr create \
-  --title "[TITLE]" \
+  --title "$(cat "$TITLE_FILE")" \
   --description "$(cat "$DESC_FILE")" \
   --target-branch "$DEFAULT_BRANCH" \
   $DRAFT_FLAG \
@@ -529,7 +571,7 @@ glab mr create \
 
 ```bash
 gh pr create \
-  --title "[TITLE]" \
+  --title "$(cat "$TITLE_FILE")" \
   --body-file "$DESC_FILE" \
   --base "$DEFAULT_BRANCH" \
   $DRAFT_FLAG \
@@ -545,10 +587,10 @@ gh pr create \
 
 ### Cleanup
 
-After successful MR/PR creation, remove the temp file:
+After successful MR/PR creation, remove the temp files:
 
 ```bash
-rm -f "$DESC_FILE"
+rm -f "$DESC_FILE" "$TITLE_FILE"
 ```
 
 ---

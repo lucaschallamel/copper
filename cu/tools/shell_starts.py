@@ -81,7 +81,7 @@ def texts(run: Run) -> list[tuple[str, list[str] | None]]:
     name, rest = name_of(run.words[0]), run.words[1:]
     written = run.state.files.get(run.state.path(run.words[0]))
     if written is not None:  # `./f.sh`, written earlier in this text
-        return [] if language(run) else [(written, rest)]
+        return [] if language(run) else [(_named(written, run.words[0]), rest)]
     if name in RUN_WORDS:
         return [(" ".join(rest[options(rest, 0, {"-n", "--interval"}) :]), None)]
     if name in ("trap", "-c", "--call"):  # `flock <file> -c <text>`, `npx -c <text>`
@@ -92,6 +92,15 @@ def texts(run: Run) -> list[tuple[str, list[str] | None]]:
     if name in REAL_SHELLS:
         return _shell_texts(rest, run)
     return _other_texts(name, rest, run) if name in SHELLS | {"source", "."} else []
+
+
+PLAIN = re.compile(r"[\w./~+-]+")
+OWN_NAME = re.compile(r"\$(?:0(?!\d)|\{0\}|\{BASH_SOURCE(?:\[0\])?\}|BASH_SOURCE\b)")
+
+
+def _named(text: str, name: str) -> str:
+    """The text of a script, with its own name for `$0`."""
+    return OWN_NAME.sub(lambda _: name, text) if PLAIN.fullmatch(name) else text
 
 
 def _shell_texts(rest: list[str], run: Run) -> list:
@@ -109,11 +118,12 @@ def _shell_texts(rest: list[str], run: Run) -> list:
     if "n" in letters:  # it only checks the text
         return []
     if "c" in letters:  # the word after the text is `$0`
-        return [(text, rest[i + 2 :]) for text in rest[i : i + 1]]
+        own = "".join(rest[i + 1 : i + 2])
+        return [(_named(text, own), rest[i + 2 :]) for text in rest[i : i + 1]]
     if "s" in letters or not rest[i:] or rest[i] == "-":
         return [(run.fed, rest[i:])] if run.fed else []
     text = run.state.files.get(run.state.path(rest[i]))
-    return [(text, rest[i + 1 :])] if text else []
+    return [(_named(text, rest[i]), rest[i + 1 :])] if text else []
 
 
 def _other_texts(name: str, rest: list[str], run: Run) -> list:
@@ -151,11 +161,13 @@ def _started(run: Run) -> list[list[str]]:
         return [list(itertools.takewhile(lambda w: w not in ends, a)) for a in after]
     if name == "script":  # macOS: `script <file> <program>`
         return [rest[options(rest, 0, {"-t", "-c"}) + 1 :]]
+    name = "xargs" if name == "gxargs" else name
     if name not in ("xargs", "parallel"):
         return []
     at = options(rest, 0, XARGS_VALUE if name == "xargs" else PARALLEL_VALUE)
     program = rest[at:]
-    given = (run.fed or "").split()
+    fed = _fed(rest[:at], run)
+    given = _items(rest[:at], fed)
     if name == "parallel" and ":::" in program:
         given = program[program.index(":::") + 1 :]
         program = program[: program.index(":::")]
@@ -163,9 +175,34 @@ def _started(run: Run) -> list[list[str]]:
             return [[w.replace("{}", v) for w in program] for v in given[:WAYS]]
     mark = _mark(rest[:at])
     if mark:
-        lines = (run.fed or "").splitlines()[:WAYS] or [mark]
+        lines = fed.splitlines()[:WAYS] or [mark]
         return [[w.replace(mark, line) for w in program] for line in lines]
     return [program + given] if program else []
+
+
+def _fed(given: list[str], run: Run) -> str:
+    """What `xargs` reads: its input, or the file of `-a`."""
+    for word, after in zip(given, [*given[1:], ""]):
+        if word in ("-a", "--arg-file") or word.startswith("--arg-file="):
+            name = word.partition("=")[2] or after
+            return run.state.files.get(run.state.path(name)) or ""
+    return run.fed or ""
+
+
+def _items(given: list[str], fed: str) -> list[str]:
+    """The words that `xargs` makes of its input: with `-0`, `-d` a blank ends none."""
+    for word, after in zip(given, [*given[1:], ""]):
+        if word == "--null" or re.fullmatch(r"-[rtpx]*0[rtpx]*", word):
+            return fed.splitlines()
+        own = re.match(r"-d(.*)|--delimiter(?:=(.*))?", word, re.DOTALL)
+        if own:
+            by = own[1] or own[2] or after
+            return [
+                w
+                for w in fed.split({"\\n": "\n", "\\0": "\n"}.get(by, by or None))
+                if w
+            ]
+    return fed.split()
 
 
 def _mark(given: list[str]) -> str:

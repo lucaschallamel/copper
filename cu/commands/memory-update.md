@@ -141,8 +141,7 @@ uv run python ${CLAUDE_PLUGIN_ROOT}/skills/framework-authoring/scripts/prune-mem
 On Claude Code with the `cu` plugin, `cu-rules validate memory-bank` says whether a roll is needed.
 Read its answer, not only its exit code: `PARTIAL` with exit 0 means the file sizes were not checked
 (the Python it uses has no `tiktoken`, or a file has no budget row). The roll itself writes, so it
-is not one of those checks, and the cu self guard refuses an interpreter run on the plugin's copy of
-the script: ask the user to run it in their own terminal.
+is not one of those checks: run the plugin's copy of the script with a Python that has `tiktoken`.
 
 | Invocation  | Use                                                                              |
 | ----------- | -------------------------------------------------------------------------------- |

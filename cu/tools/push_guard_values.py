@@ -26,6 +26,11 @@ AROUND = re.compile(r"\s*(?:(enumerate)|sorted|reversed|list|tuple|set)\s*\(")
 LIST = re.compile(r"\s*\(?\s*\$?@?(\w+)")
 VALUE = re.compile(rf"\s*(?:shutil\.which\(\s*)?[fFrRbBuU]{{0,2}}({STRING})")
 ALONE = re.compile(VALUE.pattern + r"\)?[ \t]*(?:;|\n|\Z)")  # nothing is added to it
+# `Path("x")` alone; `Path("x") / "y"` is not read here
+PATH = re.compile(rf"\s*(?:pathlib\.)?Path\(\s*({STRING})\s*\)[ \t]*(?:;|\n|\Z)")
+# `str(hook)`, `os.fspath(hook)`: the word is the name's
+SAID = re.compile(r"(?:\A|[\s,(\[])(?:str|String|(?:os\.)?fspath)\s*\Z")
+INSIDE = re.compile(r"\s*(\w+)\s*\)")
 OTHER = re.compile(r"\s*\$?([A-Za-z_]\w*)[ \t]*(?:;|\n|\Z)")  # `b = main`
 LISTED = re.compile(r"\s*[\[(]")
 DEFAULT = re.compile(r"\s*(?:\|\||\?\?|or)\s*")  # `argv[1] || "."`
@@ -144,7 +149,8 @@ def given_from(
         found += _names(between, before, sign, text, known, deep)
         word = _of_a_word(between, before) if sign in ("(", "[") else None
         if word is not None and any(found):
-            found += word
+            inside = INSIDE.match(text, last) if SAID.search(between) else None
+            found += _words_of(inside[1], text, known, deep) if inside else word
             skipped = depth
         elif sign[0] in "'\"`":
             named = NAMED.search(between[-20:])
@@ -215,7 +221,7 @@ def text_of(name: str, text: str, known: Known, deep: int = 0) -> str:
         return at[0] if len(at) == 1 else ""
     if at is None or not _more(known, deep):
         return ""
-    found = VALUE.match(text, at)
+    found = VALUE.match(text, at) or PATH.match(text, at)
     if found:
         return _with_names(_value(found[1]), text, known, deep + 1)
     other = OTHER.match(text, at)
@@ -235,6 +241,6 @@ def _with_names(string: str, text: str, known: Known, deep: int) -> str:
 def _value(string: str) -> str:
     try:
         return ast.literal_eval(string)
-    except (ValueError, SyntaxError):
+    except (ValueError, SyntaxError, RecursionError):
         quote = 3 if string[:3] in ("'''", '"""') and len(string) > 5 else 1
         return string[quote:-quote]

@@ -50,7 +50,7 @@ def _judge_program(name: str, run: Run, depth: int) -> None:
     names = [*run.words, *(f"{m}.py" for m in IMPORTS.findall(" ".join(run.words)))]
     files = (run.state.files.get(run.state.path(name), "") for name in names)
     for text in (*run.words[1:], run.fed or "", *files):
-        for command, folder in started(text, name):
+        for command, folder, _ in started(text, name):
             for here in run.folders:
                 here = os.path.normpath(os.path.join(here, os.path.expanduser(folder)))
                 _judge_text(command, here, run, depth)

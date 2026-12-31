@@ -15,18 +15,23 @@ from collections.abc import Generator, Iterator
 from dataclasses import replace
 
 from shell_arms import Arms, distinct
-from shell_expand import expand, fed, printed, ways_of
-from shell_follow import ARGUMENTS, aliased, arguments, follow
+from shell_expand import expand, feds, printed, ways_of
+from shell_follow import ARGUMENTS, MOVES, aliased, arguments, follow, looped
+from shell_jobs import Jobs, piped
 from shell_reader import Command, commands
 from shell_starts import Run, handed, texts
-from shell_state import BIG, EXPORTED, PER_WORK, State
+from shell_state import BIG, EXPORTED, PER_WORK, WAYS, Added, State, handed_on
 from shell_wrappers import ASSIGNED, KEYWORDS, folder, name_of, unwrap
 
 # their program runs on another machine: a `git checkout` there changes nothing here
 ELSEWHERE = {"docker", "docker-compose", "podman", "kubectl"}
+COPIES = {"cp", "mv", "install"}
 LATER = {"ssh", "trap"}  # the text runs there, or when the shell ends
 DEEP = 4  # texts inside texts: `bash -c "bash -c ..."`
 LONG = 1000  # commands read of one function
+# what may stand before the command that reads the input
+READS_NOTHING = {"set", "cd", "echo", "printf", "export", "shopt", "umask", "trap"}
+READS_NOTHING |= {"[", "[[", "((", "test", "true", ":", "local", "declare", "sleep"}
 OPEN = 20  # calls inside calls; a function past it is read as one never called
 
 
@@ -56,13 +61,14 @@ def _runs_of(
 ) -> Generator[Run, None, tuple[list[dict], bool]]:
     """The program a command starts, in each reading, and what that program starts.
     Returns the notes that hold where it fails, and whether it fails in each reading."""
-    text = fed(command, state)
+    given = feds(command, state)
     writes = [w for t in command.writes for w in expand(t, state, command.inner)]
     read = [unwrap(way) for way in ways_of(command, state)]
     read = [(prefix, aliased(words, state)) for prefix, words in read]
-    before, ends = state.noted() if len(read) > 1 else [], []
+    pairs = list(itertools.islice(itertools.product(read, given), WAYS))
+    before, ends = state.noted() if len(pairs) > 1 else [], []
     undone, failed = [], True
-    for prefix, words in read:
+    for (prefix, words), text in pairs:
         if before:  # each reading starts from what held before the command
             state.notes[:] = State.copied(before)
         place = _place(prefix, state) if words else state
@@ -74,8 +80,8 @@ def _runs_of(
         ends.append(state.noted() if before else [])
     if before:
         state.notes[:] = distinct(ends)
-    _write(command, read[-1][1], writes, text, state)
-    follow(read, text, state)
+    _write(command, read[-1][1], writes, given[0], state)
+    follow(read, given[0], state)
     return undone, failed
 
 
@@ -88,11 +94,17 @@ def _write(
     if words[:1] == ["tee"]:
         adds = any(w == "--append" or re.match(r"-\w*a", w) for w in words)
         kept += [(w, fed, adds) for w in words[1:] if not w.startswith("-")]
+    if words[:1] and words[0] in COPIES:  # `mv off.tmp off.sh`
+        named = [w for w in words[1:] if w[:1] != "-"][-2:]
+        moved = state.files.get(state.path(named[0])) if named[1:] else None
+        kept += [(named[1], moved, False)] if moved is not None else []
     for name, text, adds in kept:
         path = state.path(name)
         before = state.files.get(path) if adds else None
         whole = f"{before}\n{text or ''}" if before else text or ""
-        state.files[path] = before if before and len(whole) > BIG else whole
+        whole = before if before and len(whole) > BIG else whole
+        rest = adds and (before is None or isinstance(before, Added))
+        state.files[path] = Added(whole) if rest else str(whole)
 
 
 def _starts(run: Run, depth: int) -> Iterator[Run]:
@@ -113,8 +125,23 @@ def _starts(run: Run, depth: int) -> Iterator[Run]:
             own = _own(started) if inner is run.state else {}
             before = {name: inner.env.get(name) for name in own}
             inner.env.update(own)
-            yield from _given(given, commands(text), inner, depth + 1)
+            yield from _given(given, _reading(text, started), inner, depth + 1)
             _restore(before, inner)
+
+
+def _reading(text: str, run: Run) -> list[Command]:
+    """The commands of the text; the first one that reads gets what the shell reads:
+    `find ... | sh -c 'set -e; xargs rm'`."""
+    found = commands(text)
+    if not run.fed or text == run.fed:
+        return found
+    for command in found:
+        own = (command.fed, command.reads, command.source) != (None, None, None)
+        words = [w for w in command.words if not ASSIGNED.match(w)]
+        if not own and words and words[0] not in READS_NOTHING:
+            command.fed = run.fed
+            break
+    return found
 
 
 def _own(run: Run) -> dict[str, list[str]]:
@@ -195,7 +222,8 @@ def _within(run: Run) -> State:
     name = name_of(run.words[0])
     if name in ("eval", "source", "."):
         return run.state
-    return run.state.apart(run.env) if name in LATER else run.state.inside(run.env)
+    env = handed_on(run.env)
+    return run.state.apart(env) if name in LATER else run.state.inside(env)
 
 
 def _command(
@@ -210,9 +238,10 @@ def _command(
 def _walk(found: list[Command], state: State, depth: int) -> Iterator[Run]:
     if depth > DEEP:
         return
+    looped(found)
     outside: list[tuple[int, list[str], dict]] = []  # a `cd` in `( ... )` ends with it
     level = at = 0
-    arms = Arms(state)
+    arms, jobs = Arms(state), Jobs(found, state)
     while at < len(found):
         command, name = found[at], _named(found[at])
         while outside and command.low <= outside[-1][0]:
@@ -220,6 +249,7 @@ def _walk(found: list[Command], state: State, depth: int) -> Iterator[Run]:
         arms.settle(command.operator)
         if not name:  # first, as it closes a condition: `[ x ] && B=c`, then `( ... )`
             arms.enter(command)
+        jobs.enter(found, at)
         level = min(level, command.low)
         for inner in range(level, command.level):
             outside.append((inner, state.folders, dict(state.env)))
@@ -228,7 +258,10 @@ def _walk(found: list[Command], state: State, depth: int) -> Iterator[Run]:
             state.functions[name], at = _body(found, at)
             state.calls.pop(name, None)
             continue
+        before = state.folders
         undone, failed = yield from _command(command, state, depth)
+        if command.words[:1] and command.words[0] in MOVES and piped(found, at):
+            state.folders = before
         arms.leave(command, undone, failed)
         at += 1
     if outside:

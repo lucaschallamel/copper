@@ -2,7 +2,7 @@
 // are new, and how to tell whether Python's cache holds the code of its source.
 // No `$` here: Claude Code 2.1.286 to 2.1.295 refuse a module that passes it to another file.
 export const CACHE = 'tools/__pycache__'
-const GUARD_FILE = /^(push_guard|self_guard|guard_install|guard_state|shell_)\w*\.(.+\.)?pyc?$/
+const GUARD_FILE = /^(push_guard|self_guard|message_guard|commit_guard|ai_signatures|guard_install|guard_state|shell_)\w*\.(.+\.)?pyc?$/
 export const GUARDS = {
   '.claude-plugin': /^plugin\.json$/, // may name other hooks
   hooks: /\.(mjs|json)$/,
